@@ -132,19 +132,14 @@ class MLEngine:
 
         prob = float(self._predict_prob(x_tensor).numpy()[0][0])
 
-        # Integrated Gradients via tf.GradientTape
-        alphas = tf.linspace(0.0, 1.0, steps + 1)
-        total_grads = tf.zeros_like(x_tensor)
-        for alpha in alphas:
-            interpolated = baseline + alpha * (x_tensor - baseline)
-            with tf.GradientTape() as tape:
-                tape.watch(interpolated)
-                pred = self._predict_prob(interpolated)
-            grads = tape.gradient(pred, interpolated)
-            if grads is not None:
-                total_grads += grads
-
-        avg_grads = total_grads / float(steps + 1)
+        # Vectorized Integrated Gradients via tf.GradientTape (single batched pass)
+        alphas = tf.reshape(tf.linspace(0.0, 1.0, steps + 1), (-1, 1))
+        interpolated = baseline + alphas * (x_tensor - baseline)
+        with tf.GradientTape() as tape:
+            tape.watch(interpolated)
+            preds = self._predict_prob(interpolated)
+        grads = tape.gradient(preds, interpolated)
+        avg_grads = tf.reduce_mean(grads, axis=0, keepdims=True) if grads is not None else tf.zeros_like(x_tensor)
         ig_attributions = ((x_tensor - baseline) * avg_grads).numpy()[0]
 
         attributions = []

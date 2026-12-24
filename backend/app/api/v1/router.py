@@ -354,6 +354,9 @@ async def preview_batch(
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"Unable to parse file: {exc}")
 
+    if df.empty:
+        raise HTTPException(status_code=400, detail="Uploaded file contains no rows")
+
     valid_rows: List[dict] = []
     errors: List[dict] = []
     for idx, row in df.iterrows():
