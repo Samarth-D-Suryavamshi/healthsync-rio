@@ -116,13 +116,9 @@ class MLEngine:
         return self._prepare_batch_features([record])
 
     def _predict_prob(self, x_tensor: tf.Tensor) -> tf.Tensor:
-        out = self.model(x_tensor, training=False)
-        # Apply temperature scaling in logit space
-        eps = 1e-7
-        p = tf.clip_by_value(out, eps, 1.0 - eps)
-        logits = tf.math.log(p / (1.0 - p))
-        scaled_logits = logits / self.temperature
-        return tf.math.sigmoid(scaled_logits)
+        # ResMLP outputs raw logits; apply temperature scaling directly before sigmoid
+        logits = self.model(x_tensor, training=False)
+        return tf.math.sigmoid(logits / self.temperature)
 
     def predict_and_explain(self, record: Dict[str, Any], steps: int = 10) -> Tuple[float, List[Dict[str, Any]]]:
         if not self.loaded:
@@ -288,7 +284,12 @@ class MLEngine:
             if best is None or p < best["simulated_probability"]:
                 best = result
             if (base_tier == "High" and tier in {"Moderate", "Low"}) or (base_tier == "Moderate" and tier == "Low"):
+                _, attrs = self.predict_and_explain({**baseline_record, **ov}, steps=6)
+                result["attributions"] = attrs[:8]
                 return result
+        if best:
+            _, attrs = self.predict_and_explain({**baseline_record, **best["overrides"]}, steps=6)
+            best["attributions"] = attrs[:8]
         return best
 
     @staticmethod

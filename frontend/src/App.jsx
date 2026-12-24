@@ -977,22 +977,79 @@ export default function App() {
                   Data Completeness: <b className="tabular-nums">{activeResult.data_completeness}%</b> · Model: {activeResult.model_version}
                 </div>
 
-                <h4 style={{ marginTop: 18, marginBottom: 10 }}>Integrated Gradients Feature Attributions</h4>
-                {(activeResult.attributions || []).slice(0, 8).map((a) => {
-                  const pct = Math.min(100, Math.abs(a.attribution_value) * 400);
-                  const isPos = a.attribution_value > 0;
+                <h4 style={{ marginTop: 18, marginBottom: 10 }}>
+                  Clinical Driver Insights {cfResult ? '(Live What-If Simulation)' : '(Integrated Gradients)'}
+                </h4>
+                {(() => {
+                  const sourceAttrs = cfResult?.attributions || activeResult.attributions || [];
+                  const nonZero = sourceAttrs.filter((a) => Math.abs(a.attribution_value) >= 0.0005);
+                  const riskDrivers = nonZero.filter((a) => a.attribution_value > 0).slice(0, 4);
+                  const protective = nonZero.filter((a) => a.attribution_value < 0).slice(0, 4);
+                  const maxAbs = Math.max(0.01, ...nonZero.slice(0, 8).map((a) => Math.abs(a.attribution_value)));
+                  const formatName = (name) =>
+                    name
+                      .replace('cholesterol_missing', 'Cholesterol Missing (Imputed)')
+                      .replace('ChestPainType_', 'Chest Pain: ')
+                      .replace('RestingECG_', 'Resting ECG: ')
+                      .replace('ExerciseAngina_', 'Exercise Angina: ')
+                      .replace('ST_Slope_', 'ST Slope: ')
+                      .replace('Sex_', 'Sex: ');
+
                   return (
-                    <div key={a.feature_name} style={{ marginBottom: 8 }}>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12 }}>
-                        <span>{a.feature_name}</span>
-                        <span className="tabular-nums">{a.attribution_value > 0 ? '+' : ''}{a.attribution_value.toFixed(4)}</span>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                      <div className="grid-2" style={{ gap: 10 }}>
+                        <div style={{ padding: 10, borderRadius: 8, background: 'var(--md-high-tint)', border: '1px solid #FAD2CF' }}>
+                          <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--md-high)', marginBottom: 6 }}>
+                            Risk-Elevating Drivers
+                          </div>
+                          {riskDrivers.length === 0 ? (
+                            <div style={{ fontSize: 12, color: 'var(--md-text-secondary)' }}>No significant upward drivers</div>
+                          ) : (
+                            riskDrivers.map((a) => (
+                              <div key={a.feature_name} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, marginBottom: 3 }}>
+                                <span>{formatName(a.feature_name)}</span>
+                                <b className="tabular-nums" style={{ color: 'var(--md-high)' }}>+{a.attribution_value.toFixed(3)}</b>
+                              </div>
+                            ))
+                          )}
+                        </div>
+                        <div style={{ padding: 10, borderRadius: 8, background: 'var(--md-low-tint)', border: '1px solid #CEEAD6' }}>
+                          <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--md-low)', marginBottom: 6 }}>
+                            Protective Factors
+                          </div>
+                          {protective.length === 0 ? (
+                            <div style={{ fontSize: 12, color: 'var(--md-text-secondary)' }}>No significant protective drivers</div>
+                          ) : (
+                            protective.map((a) => (
+                              <div key={a.feature_name} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, marginBottom: 3 }}>
+                                <span>{formatName(a.feature_name)}</span>
+                                <b className="tabular-nums" style={{ color: 'var(--md-low)' }}>{a.attribution_value.toFixed(3)}</b>
+                              </div>
+                            ))
+                          )}
+                        </div>
                       </div>
-                      <div style={{ height: 6, background: '#F1F3F4', borderRadius: 4, overflow: 'hidden' }}>
-                        <div style={{ width: `${pct}%`, height: '100%', background: isPos ? 'var(--md-high)' : 'var(--md-low)' }} />
-                      </div>
+
+                      {nonZero.slice(0, 6).map((a) => {
+                        const pct = Math.min(100, (Math.abs(a.attribution_value) / maxAbs) * 100);
+                        const isPos = a.attribution_value > 0;
+                        return (
+                          <div key={a.feature_name}>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, marginBottom: 3 }}>
+                              <span>{formatName(a.feature_name)}</span>
+                              <span className="tabular-nums" style={{ color: isPos ? 'var(--md-high)' : 'var(--md-low)', fontWeight: 500 }}>
+                                {isPos ? '+' : ''}{a.attribution_value.toFixed(4)}
+                              </span>
+                            </div>
+                            <div style={{ height: 6, background: '#F1F3F4', borderRadius: 4, overflow: 'hidden' }}>
+                              <div style={{ width: `${pct}%`, height: '100%', background: isPos ? 'var(--md-high)' : 'var(--md-low)', transition: 'width 0.25s ease' }} />
+                            </div>
+                          </div>
+                        );
+                      })}
                     </div>
                   );
-                })}
+                })()}
               </div>
 
               <div className="card">
