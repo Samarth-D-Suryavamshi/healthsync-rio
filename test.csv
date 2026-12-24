@@ -1,0 +1,2 @@
+patient_ref,Age,Sex,ChestPainType,RestingBP,Cholesterol,FastingBS,RestingECG,MaxHR,ExerciseAngina,Oldpeak,ST_Slope
+HS-EDGE-CHOLO,30,F,ATA,130,0,0,Normal,130,N,1.1,Up
