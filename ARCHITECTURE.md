@@ -1,31 +1,109 @@
-# HealthSync SaaS MVP-1 — Architecture, UML, ER Diagram & Schema
+# HealthSync SaaS MVP-1 — Architecture, UML, ER Diagrams & Schema
 
-## 1. System Architecture
+## 1. High-Level System Architecture
 
 ```mermaid
-flowchart LR
-  UI["Vite + React (M3 UI)"] -->|"JWT Bearer /api/v1/*"| API["FastAPI + Uvicorn"]
-  API -->|"tf.GradientTape + Keras 3"| ML["ResMLP + Preprocessor"]
-  API -->|"SQLAlchemy ORM"| DB[("PostgreSQL 16")]
-  API -->|"ReportLab"| PDF["1-Page Clinical PDF"]
+flowchart TB
+  subgraph Client["Frontend (Vite + React M3 UI)"]
+    UI["5 Clinical Screens + Notifications + Keyboard Shortcuts"]
+  end
+  subgraph Backend["Backend (FastAPI + Uvicorn ASGI)"]
+    AUTH["JWT Auth (PyJWT)"]
+    ROUTER["API v1 Router (/api/v1/*)"]
+    ML["ML Engine (ResMLP + Integrated Gradients)"]
+    PDF["ReportLab PDF & FHIR R4 Exporter"]
+  end
+  subgraph Storage["Persistence & Artifacts"]
+    PG[("PostgreSQL 16 (SQLAlchemy ORM)")]
+    ART["/artifacts (Keras 3 + Preprocessor + Calibration)"]
+  end
+  UI -->|"Bearer JWT + JSON/Multipart"| AUTH --> ROUTER
+  ROUTER --> ML --> ART
+  ROUTER --> PDF
+  ROUTER --> PG
 ```
 
-## 2. Sequence Diagram (Prediction & XAI)
+## 2. ResMLP Deep Learning Architecture
+
+```mermaid
+flowchart TD
+  IN["11 Canonical Clinical Inputs"] --> PREP["preprocessor.pkl (StandardScaler + OneHotEncoder -> 21D)"]
+  PREP --> D0["Dense(128, SiLU)"]
+  D0 --> B1["Residual Block 1: BatchNorm -> Dense(128, SiLU) -> Dropout(0.30) -> Dense(128, SiLU) -> Dropout(0.30)"]
+  D0 -->|"Skip Connection"| ADD1["Residual Add & Norm"]
+  B1 --> ADD1
+  ADD1 --> B2["Residual Block 2: Dense(64, SiLU) -> BatchNorm -> Dropout(0.20) -> Dense(64, SiLU) -> Dropout(0.20)"]
+  ADD1 -->|"Dense(64) Projection"| ADD2["Residual Add & Norm"]
+  B2 --> ADD2
+  ADD2 --> OUT["Dense(1) -> Temperature Scaling (T=1.0) -> Calibrated P(CVD)"]
+```
+
+## 3. Sequence Diagram — Assessment Prediction, XAI & Override
 
 ```mermaid
 sequenceDiagram
-  participant C as Clinician (React UI)
-  participant A as FastAPI Router
-  participant M as ML Engine (ResMLP)
-  participant D as PostgreSQL
-  C->>A: POST /api/v1/assessments/predict
-  A->>M: predict_and_explain() + OOD + sensitivity_band
-  M-->>A: prob, attributions, ood_flags, band
-  A->>D: Save DBAssessment + Attributions + Notification
-  A-->>C: 201 Created (sanitized JSON)
+  actor Clinician
+  participant UI as React M3 UI
+  participant API as FastAPI (/api/v1)
+  participant ML as MLEngine (tf.GradientTape)
+  participant DB as PostgreSQL 16
+
+  Clinician->>UI: Submit 11 Clinical Inputs
+  UI->>API: POST /assessments/predict (Bearer JWT)
+  API->>ML: predict_and_explain() + compute_ood_flags() + compute_sensitivity_band()
+  ML-->>API: probability, attributions, ood_flags, band
+  API->>DB: Insert DBAssessment, DBAssessmentAttribution, DBNotification (if High)
+  DB-->>API: Committed ID
+  API-->>UI: 201 Created (sanitize_for_json)
+  Clinician->>UI: Click "Flag / Disagree"
+  UI->>API: POST /assessments/{id}/override
+  API->>DB: Insert DBAssessmentOverride + DBAuditLog
+  API-->>UI: 200 OK
 ```
 
-## 3. Entity-Relationship (ER) Diagram
+## 4. UML Class Diagram (Backend Domain & Services)
+
+```mermaid
+classDiagram
+  class MLEngine {
+    +model: KerasModel
+    +preprocessor: ColumnTransformer
+    +temperature: float
+    +feature_names: List~str~
+    +load_artifacts()
+    +predict_and_explain(record, steps)
+    +simulate_counterfactual(baseline, overrides)
+    +find_minimum_counterfactual(baseline)
+    +compute_ood_flags(record)
+    +compute_sensitivity_band(record, base_prob)
+  }
+  class DBAssessment {
+    +int id
+    +str patient_ref
+    +int age
+    +float prediction_probability
+    +str risk_tier
+    +str clinician_notes
+    +str follow_up_actions
+  }
+  class DBAssessmentAttribution {
+    +int id
+    +int assessment_id
+    +str feature_name
+    +float attribution_value
+  }
+  class DBAssessmentOverride {
+    +int id
+    +int assessment_id
+    +str reason_code
+    +str note
+  }
+  MLEngine --> DBAssessment : produces
+  DBAssessment "1" *-- "many" DBAssessmentAttribution
+  DBAssessment "1" *-- "many" DBAssessmentOverride
+```
+
+## 5. Entity-Relationship (ER) Diagram & Database Schema
 
 ```mermaid
 erDiagram
@@ -33,34 +111,83 @@ erDiagram
   ASSESSMENTS ||--o{ ASSESSMENT_ATTRIBUTIONS : has
   ASSESSMENTS ||--o{ COUNTERFACTUAL_SCENARIOS : simulates
   ASSESSMENTS ||--o{ ASSESSMENT_OVERRIDES : flags
+
+  BATCH_JOBS {
+    int id PK
+    string filename
+    string status
+    int total_records
+    int valid_records
+    int processed_records
+    text payload_json
+    datetime created_at
+  }
   ASSESSMENTS {
     int id PK
     string patient_ref
     int age
     string sex
+    string chest_pain_type
     int resting_bp
     int cholesterol
+    int fasting_bs
+    string resting_ecg
+    int max_hr
+    string exercise_angina
+    float oldpeak
+    string st_slope
+    int cholesterol_missing
+    float height_cm
+    float weight_kg
+    float bmi
+    string smoking_status
+    string diabetes_status
+    string encounter_type
     float prediction_probability
     string risk_tier
+    float data_completeness
+    text clinical_summary
     text clinician_notes
     text follow_up_actions
+    string input_source
+    int batch_id FK
+    datetime created_at
+  }
+  ASSESSMENT_ATTRIBUTIONS {
+    int id PK
+    int assessment_id FK
+    string feature_name
+    float attribution_value
+  }
+  COUNTERFACTUAL_SCENARIOS {
+    int id PK
+    int assessment_id FK
+    text modified_features_json
+    float simulated_probability
+    string simulated_tier
+    datetime created_at
   }
   ASSESSMENT_OVERRIDES {
     int id PK
     int assessment_id FK
     string reason_code
     text note
+    datetime created_at
   }
   AUDIT_LOGS {
     int id PK
     string action
     string target_ref
     text details
+    datetime created_at
   }
   NOTIFICATIONS {
     int id PK
     string title
+    text message
     string severity
     boolean is_read
+    int assessment_id
+    datetime created_at
   }
 ```
