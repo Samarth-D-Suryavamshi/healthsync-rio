@@ -2,6 +2,7 @@ import csv
 import io
 import json
 from pathlib import Path
+import statistics
 from typing import List, Optional
 import zipfile
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
@@ -20,12 +21,14 @@ from app.models.assessment import (
     DBAssessmentOverride,
     DBAuditLog,
     DBBatchJob,
+    DBCounterfactualScenario,
     DBNotification,
 )
 from app.schemas.assessment import (
     AssessmentInput,
     AssessmentNotesUpdate,
     CounterfactualRequest,
+    CounterfactualSaveRequest,
     LoginRequest,
     OverrideRequest,
     TokenResponse,
@@ -72,11 +75,53 @@ def health_check():
     )
 
 
+COLUMN_ALIASES = {
+    "patient_ref": "patient_ref",
+    "patientref": "patient_ref",
+    "age": "Age",
+    "sex": "Sex",
+    "chestpaintype": "ChestPainType",
+    "chest_pain_type": "ChestPainType",
+    "restingbp": "RestingBP",
+    "resting_bp": "RestingBP",
+    "cholesterol": "Cholesterol",
+    "fastingbs": "FastingBS",
+    "fasting_bs": "FastingBS",
+    "restingecg": "RestingECG",
+    "resting_ecg": "RestingECG",
+    "maxhr": "MaxHR",
+    "max_hr": "MaxHR",
+    "exerciseangina": "ExerciseAngina",
+    "exercise_angina": "ExerciseAngina",
+    "oldpeak": "Oldpeak",
+    "st_slope": "ST_Slope",
+    "stslope": "ST_Slope",
+}
+
+
+def _record_from_db(r: DBAssessment) -> dict:
+    return {
+        "patient_ref": r.patient_ref,
+        "Age": r.age,
+        "Sex": r.sex,
+        "ChestPainType": r.chest_pain_type,
+        "RestingBP": r.resting_bp,
+        "Cholesterol": r.cholesterol,
+        "FastingBS": r.fasting_bs,
+        "RestingECG": r.resting_ecg,
+        "MaxHR": r.max_hr,
+        "ExerciseAngina": r.exercise_angina,
+        "Oldpeak": r.oldpeak,
+        "ST_Slope": r.st_slope,
+    }
+
+
 def _persist_assessment(
     db: Session,
     payload: AssessmentInput,
     input_source: str = "Manual",
     batch_id: Optional[int] = None,
+    commit: bool = True,
 ) -> dict:
     record_dict = payload.model_dump()
     prob, attributions = ml_engine.predict_and_explain(record_dict)
@@ -84,6 +129,8 @@ def _persist_assessment(
     completeness = compute_data_completeness(record_dict)
     summary = ml_engine.generate_clinical_summary(prob, tier, attributions)
     bmi = compute_bmi(payload.Height_cm, payload.Weight_kg)
+    ood_flags = ml_engine.compute_ood_flags(record_dict)
+    band = ml_engine.compute_sensitivity_band(record_dict, prob)
 
     prev = (
         db.query(DBAssessment)
@@ -93,6 +140,9 @@ def _persist_assessment(
     )
     delta = round((prob - prev.prediction_probability) * 100.0, 2) if prev else None
     prev_date = prev.created_at.strftime("%Y-%m-%d") if prev else None
+    longitudinal_diff = (
+        ml_engine.compute_longitudinal_diff(record_dict, _record_from_db(prev)) if prev else None
+    )
 
     db_assessment = DBAssessment(
         patient_ref=payload.patient_ref,
@@ -143,25 +193,38 @@ def _persist_assessment(
             )
         )
 
-    db.commit()
-    db.refresh(db_assessment)
+    if commit:
+        db.commit()
+        db.refresh(db_assessment)
+    else:
+        db.flush()
 
     return sanitize_for_json(
         {
             "id": db_assessment.id,
             "patient_ref": db_assessment.patient_ref,
             "prediction_probability": round(prob, 4),
-            "sensitivity_band": ml_engine.compute_sensitivity_band(record_dict, prob),
-            "ood_flags": ml_engine.compute_ood_flags(record_dict),
+            "sensitivity_band": band,
+            "ood_flags": ood_flags,
             "risk_tier": tier,
             "data_completeness": completeness,
             "clinical_summary": summary,
             "longitudinal_delta": delta,
             "previous_date": prev_date,
+            "longitudinal_diff": longitudinal_diff,
             "bmi": bmi,
+            "cholesterol": payload.Cholesterol,
+            "age": payload.Age,
+            "sex": payload.Sex,
+            "resting_bp": payload.RestingBP,
+            "max_hr": payload.MaxHR,
+            "oldpeak": payload.Oldpeak,
+            "st_slope": payload.ST_Slope,
+            "chest_pain_type": payload.ChestPainType,
+            "needs_review": bool(tier == "High" or ood_flags or payload.Cholesterol == 0),
             "model_version": settings.APP_VERSION,
             "attributions": attributions,
-            "created_at": db_assessment.created_at.isoformat(),
+            "created_at": db_assessment.created_at.isoformat() if db_assessment.created_at else "",
         }
     )
 
@@ -190,6 +253,35 @@ def minimum_counterfactual(
     _: str = Depends(get_current_user),
 ):
     return sanitize_for_json(ml_engine.find_minimum_counterfactual(payload.model_dump()))
+
+
+@router.post("/assessments/{assessment_id}/counterfactuals", status_code=status.HTTP_201_CREATED)
+def save_counterfactual_scenario(
+    assessment_id: int,
+    payload: CounterfactualSaveRequest,
+    db: Session = Depends(get_db),
+    _: str = Depends(get_current_user),
+):
+    r = db.query(DBAssessment).filter(DBAssessment.id == assessment_id).first()
+    if not r:
+        raise HTTPException(status_code=404, detail="Assessment not found")
+    sc = DBCounterfactualScenario(
+        assessment_id=r.id,
+        modified_features_json=json.dumps(payload.modified_features),
+        simulated_probability=payload.simulated_probability,
+        simulated_tier=payload.simulated_tier,
+    )
+    db.add(sc)
+    db.add(
+        DBAuditLog(
+            action="SCENARIO_SAVED",
+            target_ref=r.patient_ref,
+            details=f"Simulated {payload.simulated_probability * 100:.1f}% ({payload.simulated_tier})",
+        )
+    )
+    db.commit()
+    db.refresh(sc)
+    return {"id": sc.id, "simulated_probability": sc.simulated_probability, "simulated_tier": sc.simulated_tier}
 
 
 @router.post("/assessments/{assessment_id}/override")
@@ -252,12 +344,44 @@ def export_snapshot_zip(
             writer.writerow([r.id, r.patient_ref, r.age, r.sex, r.resting_bp, r.cholesterol, r.max_hr, r.oldpeak, round(r.prediction_probability, 4), r.risk_tier, r.created_at.isoformat()])
         zf.writestr("assessments_export.csv", csv_buf.getvalue())
 
+        audit_rows = db.query(DBAuditLog).order_by(desc(DBAuditLog.created_at)).all()
+        audit_buf = io.StringIO()
+        aw = csv.writer(audit_buf)
+        aw.writerow(["id", "action", "target_ref", "details", "created_at"])
+        for a in audit_rows:
+            aw.writerow([a.id, a.action, a.target_ref, a.details, a.created_at.isoformat()])
+        zf.writestr("audit_logs.csv", audit_buf.getvalue())
+
+        ov_rows = db.query(DBAssessmentOverride).order_by(desc(DBAssessmentOverride.created_at)).all()
+        ov_buf = io.StringIO()
+        ow = csv.writer(ov_buf)
+        ow.writerow(["id", "assessment_id", "reason_code", "note", "created_at"])
+        for o in ov_rows:
+            ow.writerow([o.id, o.assessment_id, o.reason_code, o.note, o.created_at.isoformat()])
+        zf.writestr("overrides.csv", ov_buf.getvalue())
+
     buf.seek(0)
     return StreamingResponse(
         buf,
         media_type="application/zip",
         headers={"Content-Disposition": "attachment; filename=healthsync_snapshot_bundle.zip"},
     )
+
+
+@router.post("/database/reset")
+def reset_database(
+    db: Session = Depends(get_db),
+    _: str = Depends(get_current_user),
+):
+    db.query(DBAssessmentOverride).delete()
+    db.query(DBCounterfactualScenario).delete()
+    db.query(DBAssessmentAttribution).delete()
+    db.query(DBAssessment).delete()
+    db.query(DBBatchJob).delete()
+    db.query(DBNotification).delete()
+    db.add(DBAuditLog(action="DATABASE_CLEARED", target_ref="SYSTEM", details="Local assessment records cleared"))
+    db.commit()
+    return {"status": "cleared"}
 
 
 @router.get("/assessments")
@@ -274,6 +398,7 @@ def list_assessments(
     if risk_tier:
         query = query.filter(DBAssessment.risk_tier == risk_tier)
     rows = query.limit(limit).all()
+    flagged_ids = {o.assessment_id for o in db.query(DBAssessmentOverride.assessment_id).all()}
     return sanitize_for_json(
         [
             {
@@ -285,6 +410,8 @@ def list_assessments(
                 "risk_tier": r.risk_tier,
                 "data_completeness": r.data_completeness,
                 "input_source": r.input_source,
+                "is_flagged": r.id in flagged_ids,
+                "cholesterol_missing": r.cholesterol_missing,
                 "created_at": r.created_at.isoformat(),
             }
             for r in rows
@@ -307,6 +434,16 @@ def get_assessment(
         .order_by(DBAssessment.created_at)
         .all()
     )
+    record_dict = _record_from_db(r)
+    prev = next((h for h in reversed(history) if h.id != r.id and h.created_at <= r.created_at), None)
+    longitudinal_delta = round((r.prediction_probability - prev.prediction_probability) * 100.0, 2) if prev else None
+    longitudinal_diff = ml_engine.compute_longitudinal_diff(record_dict, _record_from_db(prev)) if prev else None
+    overrides = (
+        db.query(DBAssessmentOverride)
+        .filter(DBAssessmentOverride.assessment_id == r.id)
+        .order_by(desc(DBAssessmentOverride.created_at))
+        .all()
+    )
     return sanitize_for_json(
         {
             "id": r.id,
@@ -323,12 +460,24 @@ def get_assessment(
             "oldpeak": r.oldpeak,
             "st_slope": r.st_slope,
             "bmi": r.bmi,
+            "smoking_status": r.smoking_status,
+            "diabetes_status": r.diabetes_status,
+            "encounter_type": r.encounter_type,
             "prediction_probability": round(r.prediction_probability, 4),
+            "sensitivity_band": ml_engine.compute_sensitivity_band(record_dict, r.prediction_probability),
+            "ood_flags": ml_engine.compute_ood_flags(record_dict),
             "risk_tier": r.risk_tier,
             "data_completeness": r.data_completeness,
             "clinical_summary": r.clinical_summary,
             "clinician_notes": r.clinician_notes or "",
             "follow_up_actions": json.loads(r.follow_up_actions or "[]"),
+            "longitudinal_delta": longitudinal_delta,
+            "previous_date": prev.created_at.strftime("%Y-%m-%d") if prev else None,
+            "longitudinal_diff": longitudinal_diff,
+            "overrides": [
+                {"id": o.id, "reason_code": o.reason_code, "note": o.note, "created_at": o.created_at.isoformat()}
+                for o in overrides
+            ],
             "model_version": settings.APP_VERSION,
             "created_at": r.created_at.isoformat(),
             "attributions": [
@@ -432,6 +581,8 @@ async def preview_batch(
     try:
         if filename.lower().endswith(".xlsx"):
             df = pd.read_excel(io.BytesIO(content))
+        elif filename.lower().endswith(".json"):
+            df = pd.read_json(io.BytesIO(content))
         else:
             df = pd.read_csv(io.BytesIO(content))
     except Exception as exc:
@@ -439,6 +590,14 @@ async def preview_batch(
 
     if df.empty:
         raise HTTPException(status_code=400, detail="Uploaded file contains no rows")
+
+    # Auto-map common column casing/snake_case variants
+    rename_map = {}
+    for col in df.columns:
+        key = str(col).strip().lower().replace(" ", "")
+        if key in COLUMN_ALIASES:
+            rename_map[col] = COLUMN_ALIASES[key]
+    df = df.rename(columns=rename_map)
 
     valid_rows: List[dict] = []
     errors: List[dict] = []
@@ -489,7 +648,7 @@ def run_batch(
     rows = json.loads(batch.payload_json or "[]")
     results = []
     for row in rows:
-        res = _persist_assessment(db, AssessmentInput(**row), input_source="Batch", batch_id=batch.id)
+        res = _persist_assessment(db, AssessmentInput(**row), input_source="Batch", batch_id=batch.id, commit=False)
         results.append(res)
 
     batch.status = "completed"
@@ -499,6 +658,13 @@ def run_batch(
             title=f"Batch Completed: {batch.filename}",
             message=f"Processed {len(results)} patient records successfully.",
             severity="success",
+        )
+    )
+    db.add(
+        DBAuditLog(
+            action="BATCH_COMPLETED",
+            target_ref=batch.filename,
+            details=f"Processed {len(results)} records",
         )
     )
     db.commit()
@@ -515,10 +681,12 @@ def analytics_summary(
 ):
     rows = db.query(DBAssessment).all()
     total = len(rows)
+    probs = [r.prediction_probability for r in rows]
     high = sum(1 for r in rows if r.risk_tier == "High")
     moderate = sum(1 for r in rows if r.risk_tier == "Moderate")
     low = sum(1 for r in rows if r.risk_tier == "Low")
-    avg_prob = round(sum(r.prediction_probability for r in rows) / total, 4) if total else 0.0
+    avg_prob = round(sum(probs) / total, 4) if total else 0.0
+    median_prob = round(statistics.median(probs), 4) if probs else 0.0
     last_batch = db.query(DBBatchJob).order_by(desc(DBBatchJob.created_at)).first()
     return sanitize_for_json(
         {
@@ -527,6 +695,7 @@ def analytics_summary(
             "moderate_risk_count": moderate,
             "low_risk_count": low,
             "average_risk_probability": avg_prob,
+            "median_risk_probability": median_prob,
             "last_batch_status": last_batch.status if last_batch else "None",
         }
     )

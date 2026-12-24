@@ -1,8 +1,13 @@
+import io
 import os
 import sys
+import zipfile
 from pathlib import Path
 
 # Use an isolated SQLite test DB for fast, hermetic pytest runs
+TEST_DB_PATH = Path("./test_healthsync.db")
+if TEST_DB_PATH.exists():
+    TEST_DB_PATH.unlink()
 os.environ["DATABASE_URL"] = "sqlite:///./test_healthsync.db"
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
@@ -19,21 +24,30 @@ def _auth_headers(client: TestClient) -> dict:
     return {"Authorization": f"Bearer {token}"}
 
 
-def test_health_and_auth_guard():
+def test_health_and_auth_lifecycle():
     with TestClient(app) as client:
         h = client.get("/api/v1/health")
         assert h.status_code == 200
         assert h.json()["model_loaded"] is True
 
-        unauth = client.get("/api/v1/assessments")
-        assert unauth.status_code == 401
+        # Unauthenticated rejection
+        assert client.get("/api/v1/assessments").status_code == 401
+
+        # Invalid credentials rejection
+        bad_login = client.post("/api/v1/auth/login", json={"username": "clinician", "password": "wrong"})
+        assert bad_login.status_code == 401
+
+        headers = _auth_headers(client)
+        me = client.get("/api/v1/auth/me", headers=headers)
+        assert me.status_code == 200
+        assert me.json()["username"] == "clinician"
 
 
 def test_validation_guardrails_422():
     with TestClient(app) as client:
         headers = _auth_headers(client)
         bad_payload = {
-            "patient_ref": "HS-BAD",
+            "patient_ref": "   ",
             "Age": 200,
             "Sex": "X",
             "ChestPainType": "ASY",
@@ -50,7 +64,7 @@ def test_validation_guardrails_422():
         assert res.status_code == 422
 
 
-def test_end_to_end_predict_counterfactual_pdf_and_batch():
+def test_full_end_to_end_clinical_workflow():
     with TestClient(app) as client:
         headers = _auth_headers(client)
         payload = {
@@ -68,34 +82,97 @@ def test_end_to_end_predict_counterfactual_pdf_and_batch():
             "ST_Slope": "Flat",
             "Height_cm": 175,
             "Weight_kg": 85,
+            "SmokingStatus": "Former",
+            "DiabetesStatus": "Type_2",
+            "EncounterType": "Specialist Follow-Up",
         }
-        pred = client.post("/api/v1/assessments/predict", json=payload, headers=headers)
-        assert pred.status_code == 201
-        data = pred.json()
-        assert 0.0 <= data["prediction_probability"] <= 1.0
-        assert data["risk_tier"] in {"Low", "Moderate", "High"}
-        assert len(data["attributions"]) > 0
-        assessment_id = data["id"]
+        pred1 = client.post("/api/v1/assessments/predict", json=payload, headers=headers)
+        assert pred1.status_code == 201
+        d1 = pred1.json()
+        assert 0.0 <= d1["prediction_probability"] <= 1.0
+        assert d1["sensitivity_band"] >= 0.0
+        assert d1["risk_tier"] in {"Low", "Moderate", "High"}
+        assert len(d1["attributions"]) > 0
+        aid = d1["id"]
 
-        # Counterfactual
+        # Second longitudinal visit with missing cholesterol (0)
+        visit2 = {**payload, "RestingBP": 136, "Cholesterol": 0}
+        pred2 = client.post("/api/v1/assessments/predict", json=visit2, headers=headers)
+        assert pred2.status_code == 201
+        d2 = pred2.json()
+        assert d2["longitudinal_delta"] is not None
+        assert len(d2["longitudinal_diff"]["missing_artifacts"]) == 1
+
+        # Detail endpoint includes OOD, sensitivity, history
+        detail = client.get(f"/api/v1/assessments/{d2['id']}", headers=headers)
+        assert detail.status_code == 200
+        assert len(detail.json()["longitudinal_history"]) >= 2
+
+        # Counterfactual simulation + minimum + save scenario
         cf = client.post(
             "/api/v1/assessments/counterfactual",
             json={"baseline": payload, "overrides": {"Cholesterol": 180, "RestingBP": 115}},
             headers=headers,
         )
         assert cf.status_code == 200
-        assert "simulated_probability" in cf.json()
+        cf_data = cf.json()
+        assert "simulated_probability" in cf_data
 
-        # PDF export
-        pdf = client.get(f"/api/v1/assessments/{assessment_id}/pdf", headers=headers)
+        cf_min = client.post("/api/v1/assessments/counterfactual/minimum", json=payload, headers=headers)
+        assert cf_min.status_code == 200
+        assert "overrides" in cf_min.json()
+
+        saved_sc = client.post(
+            f"/api/v1/assessments/{aid}/counterfactuals",
+            json={
+                "modified_features": {"Cholesterol": 180},
+                "simulated_probability": cf_data["simulated_probability"],
+                "simulated_tier": cf_data["simulated_tier"],
+            },
+            headers=headers,
+        )
+        assert saved_sc.status_code == 201
+
+        # Editable clinician notes & care plan
+        notes = client.patch(
+            f"/api/v1/assessments/{aid}/notes",
+            json={"clinician_notes": "Follow up in 4 weeks", "follow_up_actions": ["Order Lipid Panel"]},
+            headers=headers,
+        )
+        assert notes.status_code == 200
+        assert notes.json()["clinician_notes"] == "Follow up in 4 weeks"
+
+        # Flag / Disagree override audit
+        ov = client.post(
+            f"/api/v1/assessments/{aid}/override",
+            json={"reason_code": "Borderline labs", "note": "Recent lab repeat scheduled"},
+            headers=headers,
+        )
+        assert ov.status_code == 200
+        assert ov.json()["status"] == "recorded"
+
+        # PDF and FHIR R4 export
+        pdf = client.get(f"/api/v1/assessments/{aid}/pdf", headers=headers)
         assert pdf.status_code == 200
         assert pdf.headers["content-type"] == "application/pdf"
         assert pdf.content.startswith(b"%PDF")
 
-        # Batch preview & run
+        fhir = client.get(f"/api/v1/assessments/{aid}/fhir", headers=headers)
+        assert fhir.status_code == 200
+        assert fhir.json()["resourceType"] == "RiskAssessment"
+
+        # Batch upload: empty CSV guard (400), alias mapping, invalid row report, and run
+        empty_res = client.post(
+            "/api/v1/batches/preview",
+            files={"file": ("empty.csv", b"patient_ref,Age\n", "text/csv")},
+            headers=headers,
+        )
+        assert empty_res.status_code == 400
+
         csv_content = (
-            "patient_ref,Age,Sex,ChestPainType,RestingBP,Cholesterol,FastingBS,RestingECG,MaxHR,ExerciseAngina,Oldpeak,ST_Slope\n"
+            "patient_ref,age,sex,chest_pain_type,resting_bp,cholesterol,fasting_bs,resting_ecg,max_hr,exercise_angina,oldpeak,st_slope\n"
             "HS-B1,45,F,ATA,120,210,0,Normal,165,N,0.0,Up\n"
+            "HS-BAD-ROW,999,F,ATA,120,210,0,Normal,165,N,0.0,Up\n"
         )
         prev = client.post(
             "/api/v1/batches/preview",
@@ -103,8 +180,37 @@ def test_end_to_end_predict_counterfactual_pdf_and_batch():
             headers=headers,
         )
         assert prev.status_code == 200
-        batch_id = prev.json()["batch_id"]
+        prev_json = prev.json()
+        assert prev_json["valid_records"] == 1
+        assert prev_json["invalid_records"] == 1
 
-        run = client.post(f"/api/v1/batches/{batch_id}/run", headers=headers)
+        run = client.post(f"/api/v1/batches/{prev_json['batch_id']}/run", headers=headers)
         assert run.status_code == 200
         assert run.json()["processed_records"] == 1
+
+        # Analytics summary, notifications, audit logs, CSV & snapshot zip
+        summary = client.get("/api/v1/analytics/summary", headers=headers).json()
+        assert "median_risk_probability" in summary
+        assert summary["total_assessments"] >= 3
+
+        notifs = client.get("/api/v1/notifications", headers=headers).json()
+        assert len(notifs) >= 1
+        assert client.post(f"/api/v1/notifications/{notifs[0]['id']}/read", headers=headers).status_code == 200
+
+        logs = client.get("/api/v1/audit-logs", headers=headers).json()
+        assert len(logs) >= 1
+
+        csv_export = client.get("/api/v1/export/csv", headers=headers)
+        assert csv_export.status_code == 200
+        assert "patient_ref" in csv_export.text
+
+        snap = client.get("/api/v1/export/snapshot", headers=headers)
+        assert snap.status_code == 200
+        with zipfile.ZipFile(io.BytesIO(snap.content)) as zf:
+            names = set(zf.namelist())
+            assert {"assessments_export.csv", "audit_logs.csv", "overrides.csv"}.issubset(names)
+
+        # Database reset
+        reset = client.post("/api/v1/database/reset", headers=headers)
+        assert reset.status_code == 200
+        assert client.get("/api/v1/assessments", headers=headers).json() == []

@@ -1,15 +1,22 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Activity,
+  AlertTriangle,
   Bell,
+  CheckCircle2,
   ClipboardList,
   Download,
   FileSpreadsheet,
   LayoutDashboard,
+  Lock,
   LogOut,
   PlusCircle,
+  RotateCcw,
+  Save,
   Settings,
+  ShieldAlert,
   ShieldCheck,
+  Trash2,
 } from 'lucide-react';
 import { api, getToken, setToken } from './api/client';
 
@@ -35,7 +42,38 @@ const INITIAL_FORM = {
 
 function RiskBadge({ tier }) {
   const cls = tier === 'Low' ? 'badge-low' : tier === 'Moderate' ? 'badge-moderate' : 'badge-high';
-  return <span className={`badge ${cls}`}>{tier} Risk</span>;
+  const Icon = tier === 'Low' ? CheckCircle2 : tier === 'Moderate' ? AlertTriangle : ShieldAlert;
+  return (
+    <span className={`badge ${cls}`}>
+      <Icon size={13} /> {tier} Risk
+    </span>
+  );
+}
+
+function LongitudinalSparkline({ history }) {
+  if (!history || history.length < 2) return null;
+  const pts = history.slice(-8);
+  const w = 220;
+  const h = 44;
+  const coords = pts.map((p, i) => {
+    const x = (i / Math.max(1, pts.length - 1)) * (w - 12) + 6;
+    const y = h - 6 - p.prediction_probability * (h - 12);
+    return `${x.toFixed(1)},${y.toFixed(1)}`;
+  });
+  return (
+    <div style={{ marginTop: 10 }}>
+      <div style={{ fontSize: 11, color: 'var(--md-text-secondary)', marginBottom: 4 }}>
+        Longitudinal Risk Trajectory ({pts.length} visits)
+      </div>
+      <svg width={w} height={h} style={{ background: 'var(--md-canvas)', borderRadius: 6, border: '1px solid var(--md-border-light)' }}>
+        <polyline fill="none" stroke="var(--md-primary)" strokeWidth="2" points={coords.join(' ')} />
+        {pts.map((p, i) => {
+          const [cx, cy] = coords[i].split(',');
+          return <circle key={p.id || i} cx={cx} cy={cy} r="3" fill="var(--md-primary)" />;
+        })}
+      </svg>
+    </div>
+  );
 }
 
 export default function App() {
@@ -49,6 +87,7 @@ export default function App() {
   const [summary, setSummary] = useState(null);
   const [assessments, setAssessments] = useState([]);
   const [notifications, setNotifications] = useState([]);
+  const [auditLogs, setAuditLogs] = useState([]);
   const [showNotifDrawer, setShowNotifDrawer] = useState(false);
   const [toasts, setToasts] = useState([]);
 
@@ -58,36 +97,49 @@ export default function App() {
   const [activeResult, setActiveResult] = useState(null);
   const [activeBaseline, setActiveBaseline] = useState(null);
   const [cfResult, setCfResult] = useState(null);
-  const [cfOverrides, setCfOverrides] = useState({ Cholesterol: 246, RestingBP: 138, MaxHR: 142 });
+  const [cfOverrides, setCfOverrides] = useState({
+    Cholesterol: 246,
+    RestingBP: 138,
+    MaxHR: 142,
+    Oldpeak: 1.4,
+    FastingBS: 0,
+  });
 
-  // Batch state
+  // Batch & Triage state
   const [batchPreview, setBatchPreview] = useState(null);
+  const [batchResults, setBatchResults] = useState(null);
+  const [triageTab, setTriageTab] = useState('review');
+
+  // History & Settings state
   const [filterRef, setFilterRef] = useState('');
-  const [filterTier, setFilterTier] = useState('');
+  const [historyFilter, setHistoryFilter] = useState('All');
   const [notesText, setNotesText] = useState('');
   const [followUpActions, setFollowUpActions] = useState([]);
   const [showOverride, setShowOverride] = useState(false);
   const [overrideReason, setOverrideReason] = useState('Borderline labs');
   const [overrideNote, setOverrideNote] = useState('');
+  const [showResetModal, setShowResetModal] = useState(false);
 
   const pushToast = (msg) => {
-    const id = Date.now();
+    const id = Date.now() + Math.random();
     setToasts((prev) => [...prev, { id, msg }]);
     setTimeout(() => setToasts((prev) => prev.filter((t) => t.id !== id)), 4000);
   };
 
   const loadWorkspace = async () => {
     try {
-      const [h, s, list, notifs] = await Promise.all([
+      const [h, s, list, notifs, logs] = await Promise.all([
         api.health(),
         api.summary(),
         api.listAssessments(),
         api.notifications(),
+        api.getAuditLogs(),
       ]);
       setHealth(h);
       setSummary(s);
       setAssessments(list);
       setNotifications(notifs);
+      setAuditLogs(logs);
     } catch (e) {
       if (e.message === 'SESSION_EXPIRED') setAuthed(false);
     }
@@ -103,13 +155,33 @@ export default function App() {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setScreen((prev) => (prev === 'dashboard' ? 'history' : 'dashboard'));
-      } else if (e.key.toLowerCase() === 'n' && !['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) {
+      } else if (
+        e.key.toLowerCase() === 'n' &&
+        !['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)
+      ) {
         setScreen('assess');
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [authed]);
+
+  const liveBmi = useMemo(() => {
+    if (form.Height_cm > 0 && form.Weight_kg > 0) {
+      return (form.Weight_kg / (form.Height_cm / 100) ** 2).toFixed(1);
+    }
+    return null;
+  }, [form.Height_cm, form.Weight_kg]);
+
+  const liveCompleteness = useMemo(() => {
+    let score = 100;
+    if (Number(form.Cholesterol) === 0) score -= 15;
+    if (form.RestingBP < 70 || form.RestingBP > 220) score -= 5;
+    ['Height_cm', 'Weight_kg', 'SmokingStatus', 'DiabetesStatus', 'EncounterType'].forEach((k) => {
+      if (!form[k]) score -= 2;
+    });
+    return Math.max(0, score);
+  }, [form]);
 
   const handleLogin = async (e) => {
     e.preventDefault();
@@ -134,8 +206,16 @@ export default function App() {
       const res = await api.predict(form);
       setActiveResult(res);
       setActiveBaseline(form);
-      setCfOverrides({ Cholesterol: form.Cholesterol, RestingBP: form.RestingBP, MaxHR: form.MaxHR });
+      setCfOverrides({
+        Cholesterol: form.Cholesterol,
+        RestingBP: form.RestingBP,
+        MaxHR: form.MaxHR,
+        Oldpeak: form.Oldpeak,
+        FastingBS: form.FastingBS,
+      });
       setCfResult(null);
+      setNotesText('');
+      setFollowUpActions([]);
       setScreen('results');
       pushToast(`Assessment #${res.id} completed (${res.risk_tier} Risk)`);
       loadWorkspace();
@@ -159,6 +239,7 @@ export default function App() {
     try {
       const prev = await api.previewBatch(file);
       setBatchPreview(prev);
+      setBatchResults(null);
       pushToast(`Validated ${prev.valid_records}/${prev.total_records} rows`);
     } catch (err) {
       pushToast(err.message);
@@ -169,9 +250,10 @@ export default function App() {
     if (!batchPreview) return;
     try {
       const res = await api.runBatch(batchPreview.batch_id);
-      pushToast(`Batch completed: ${res.processed_records} assessments saved`);
+      setBatchResults(res.results || []);
+      setTriageTab('review');
       setBatchPreview(null);
-      setScreen('history');
+      pushToast(`Batch completed: ${res.processed_records} assessments saved`);
       loadWorkspace();
     } catch (err) {
       pushToast(err.message);
@@ -196,7 +278,13 @@ export default function App() {
         Oldpeak: detail.oldpeak,
         ST_Slope: detail.st_slope,
       });
-      setCfOverrides({ Cholesterol: detail.cholesterol, RestingBP: detail.resting_bp, MaxHR: detail.max_hr });
+      setCfOverrides({
+        Cholesterol: detail.cholesterol,
+        RestingBP: detail.resting_bp,
+        MaxHR: detail.max_hr,
+        Oldpeak: detail.oldpeak,
+        FastingBS: detail.fasting_bs,
+      });
       setCfResult(null);
       setNotesText(detail.clinician_notes || '');
       setFollowUpActions(detail.follow_up_actions || []);
@@ -240,9 +328,15 @@ export default function App() {
   const unreadCount = notifications.filter((n) => !n.is_read).length;
   const filteredAssessments = assessments.filter((a) => {
     const matchRef = !filterRef || a.patient_ref.toLowerCase().includes(filterRef.toLowerCase());
-    const matchTier = !filterTier || a.risk_tier === filterTier;
-    return matchRef && matchTier;
+    if (!matchRef) return false;
+    if (historyFilter === 'All') return true;
+    if (historyFilter === 'Flagged') return a.is_flagged || a.cholesterol_missing === 1;
+    if (historyFilter === 'Batch') return a.input_source === 'Batch';
+    return a.risk_tier === historyFilter;
   });
+
+  const flaggedBatchRows = (batchResults || []).filter((r) => r.needs_review);
+  const displayedBatchRows = triageTab === 'review' ? flaggedBatchRows : batchResults || [];
 
   return (
     <div className="app-shell">
@@ -258,12 +352,15 @@ export default function App() {
           <PlusCircle size={18} /> New Assessment
         </button>
         <button className={`nav-item ${screen === 'history' ? 'active' : ''}`} onClick={() => setScreen('history')}>
-          <ClipboardList size={18} /> Assessment History
+          <ClipboardList size={18} /> History &amp; Trends
         </button>
         <button className={`nav-item ${screen === 'settings' ? 'active' : ''}`} onClick={() => setScreen('settings')}>
-          <Settings size={18} /> Model & Settings
+          <Settings size={18} /> Model &amp; Settings
         </button>
         <div style={{ marginTop: 'auto', padding: '12px 8px' }}>
+          <div style={{ fontSize: 11, color: 'var(--md-text-secondary)', padding: '0 14px 8px' }}>
+            Shortcuts: Ctrl+K (Switch) · N (New)
+          </div>
           <button className="nav-item" onClick={handleLogout}>
             <LogOut size={18} /> Sign Out
           </button>
@@ -277,14 +374,14 @@ export default function App() {
             {screen === 'assess' && 'New Cardiovascular Risk Assessment'}
             {screen === 'results' && 'Assessment Results & Explainability'}
             {screen === 'history' && 'Patient Assessment History'}
-            {screen === 'settings' && 'Model Information & Data Export'}
+            {screen === 'settings' && 'Model Information & Governance'}
           </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12, position: 'relative' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, position: 'relative' }}>
             <span className="badge" style={{ background: '#F1F3F4', color: 'var(--md-text-secondary)' }}>
               0 External Calls • Local Postgres
             </span>
             <span className={`badge ${health?.model_loaded ? 'badge-low' : 'badge-high'}`}>
-              <Activity size={13} /> {health?.model_loaded ? 'DL Model Ready' : 'Model Offline'}
+              <Activity size={13} /> {health?.model_loaded ? 'Model v2.0 Ready' : 'Model Offline'}
             </span>
             <button
               className="btn btn-outlined"
@@ -350,8 +447,8 @@ export default function App() {
 
         <div className="advisory-banner">
           <span>
-            Clinical Decision-Support & Educational Tool — Not an Autonomous Diagnostic Platform. All patient_ref tokens
-            are non-PII.
+            Clinical decision-support &amp; educational tool — not an autonomous diagnostic platform. All patient_ref
+            tokens are non-PII.
           </span>
         </div>
 
@@ -361,24 +458,24 @@ export default function App() {
               <div className="grid-4" style={{ marginBottom: 20 }}>
                 <div className="card">
                   <div style={{ fontSize: 12, color: 'var(--md-text-secondary)' }}>Total Assessments</div>
-                  <div className="tabular-nums" style={{ fontSize: 28, fontWeight: 600, marginTop: 6 }}>
+                  <div className="tabular-nums" style={{ fontSize: 28, fontWeight: 700, marginTop: 6 }}>
                     {summary?.total_assessments ?? 0}
                   </div>
                 </div>
                 <div className="card">
                   <div style={{ fontSize: 12, color: 'var(--md-text-secondary)' }}>High-Risk Flags (&gt;65%)</div>
-                  <div className="tabular-nums" style={{ fontSize: 28, fontWeight: 600, color: 'var(--md-high)', marginTop: 6 }}>
+                  <div className="tabular-nums" style={{ fontSize: 28, fontWeight: 700, color: 'var(--md-high)', marginTop: 6 }}>
                     {summary?.high_risk_count ?? 0}
                   </div>
                 </div>
                 <div className="card">
-                  <div style={{ fontSize: 12, color: 'var(--md-text-secondary)' }}>Mean Calibrated Risk</div>
-                  <div className="tabular-nums" style={{ fontSize: 28, fontWeight: 600, marginTop: 6 }}>
-                    {((summary?.average_risk_probability ?? 0) * 100).toFixed(1)}%
+                  <div style={{ fontSize: 12, color: 'var(--md-text-secondary)' }}>Median Calibrated Risk</div>
+                  <div className="tabular-nums" style={{ fontSize: 28, fontWeight: 700, marginTop: 6 }}>
+                    {((summary?.median_risk_probability ?? 0) * 100).toFixed(1)}%
                   </div>
                 </div>
                 <div className="card">
-                  <div style={{ fontSize: 12, color: 'var(--md-text-secondary)' }}>Recent Batch Status</div>
+                  <div style={{ fontSize: 12, color: 'var(--md-text-secondary)' }}>Latest Batch Status</div>
                   <div style={{ fontSize: 20, fontWeight: 600, marginTop: 10 }}>
                     {summary?.last_batch_status ?? 'None'}
                   </div>
@@ -387,7 +484,19 @@ export default function App() {
 
               <div className="grid-2" style={{ marginBottom: 20 }}>
                 <div className="card">
-                  <h3 style={{ marginTop: 0, fontSize: 16 }}>Risk Tier Distribution</h3>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
+                    <h3 style={{ margin: 0, fontSize: 15 }}>Risk Tier Distribution</h3>
+                    <button
+                      className="btn btn-outlined"
+                      style={{ padding: '5px 10px', fontSize: 12 }}
+                      onClick={() => {
+                        setInputMode('batch');
+                        setScreen('assess');
+                      }}
+                    >
+                      <FileSpreadsheet size={14} /> Upload Batch CSV/XLSX
+                    </button>
+                  </div>
                   {(() => {
                     const low = summary?.low_risk_count ?? 0;
                     const mod = summary?.moderate_risk_count ?? 0;
@@ -405,10 +514,10 @@ export default function App() {
                           <circle cx="55" cy="55" r="42" fill="none" stroke="var(--md-moderate)" strokeWidth="14" strokeDasharray={`${modLen} ${c}`} strokeDashoffset={-lowLen} transform="rotate(-90 55 55)" />
                           <circle cx="55" cy="55" r="42" fill="none" stroke="var(--md-high)" strokeWidth="14" strokeDasharray={`${highLen} ${c}`} strokeDashoffset={-(lowLen + modLen)} transform="rotate(-90 55 55)" />
                         </svg>
-                        <div style={{ fontSize: 13, display: 'flex', flexDirection: 'column', gap: 6 }}>
-                          <div><span className="badge badge-low">Low</span> {low}</div>
-                          <div><span className="badge badge-moderate">Moderate</span> {mod}</div>
-                          <div><span className="badge badge-high">High</span> {high}</div>
+                        <div style={{ fontSize: 13, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                          <div><span className="badge badge-low">Low (&lt;20%)</span> <b className="tabular-nums">{low}</b></div>
+                          <div><span className="badge badge-moderate">Moderate (20–65%)</span> <b className="tabular-nums">{mod}</b></div>
+                          <div><span className="badge badge-high">High (&gt;65%)</span> <b className="tabular-nums">{high}</b></div>
                         </div>
                       </div>
                     );
@@ -416,43 +525,37 @@ export default function App() {
                 </div>
                 <div className="card">
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-                    <h3 style={{ margin: 0, fontSize: 16 }}>Recent Assessments</h3>
+                    <h3 style={{ margin: 0, fontSize: 15 }}>Recent Assessments</h3>
                     <button className="btn btn-outlined" onClick={() => setScreen('history')}>
                       View All
                     </button>
                   </div>
-                <table>
-                  <thead>
-                    <tr>
-                      <th>Patient Ref</th>
-                      <th>Age / Sex</th>
-                      <th>Calibrated P(CVD)</th>
-                      <th>Risk Tier</th>
-                      <th>Source</th>
-                      <th>Action</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {assessments.slice(0, 8).map((a) => (
-                      <tr key={a.id}>
-                        <td className="tabular-nums">{a.patient_ref}</td>
-                        <td className="tabular-nums">
-                          {a.age} yrs / {a.sex}
-                        </td>
-                        <td className="tabular-nums">{(a.prediction_probability * 100).toFixed(1)}%</td>
-                        <td>
-                          <RiskBadge tier={a.risk_tier} />
-                        </td>
-                        <td>{a.input_source}</td>
-                        <td>
-                          <button className="btn btn-outlined" style={{ padding: '4px 10px', fontSize: 12 }} onClick={() => openAssessmentDetail(a.id)}>
-                            Inspect
-                          </button>
-                        </td>
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Patient Ref</th>
+                        <th>Age / Sex</th>
+                        <th>P(CVD)</th>
+                        <th>Risk Tier</th>
+                        <th>Action</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
+                    </thead>
+                    <tbody>
+                      {assessments.slice(0, 6).map((a) => (
+                        <tr key={a.id}>
+                          <td className="tabular-nums">{a.patient_ref}</td>
+                          <td className="tabular-nums">{a.age} yrs / {a.sex}</td>
+                          <td className="tabular-nums">{(a.prediction_probability * 100).toFixed(1)}%</td>
+                          <td><RiskBadge tier={a.risk_tier} /></td>
+                          <td>
+                            <button className="btn btn-outlined" style={{ padding: '4px 10px', fontSize: 12 }} onClick={() => openAssessmentDetail(a.id)}>
+                              Inspect
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
                 </div>
               </div>
             </>
@@ -460,107 +563,164 @@ export default function App() {
 
           {screen === 'assess' && (
             <div className="card">
-              <div style={{ display: 'flex', gap: 8, marginBottom: 20 }}>
-                <button
-                  className={`btn ${inputMode === 'manual' ? 'btn-primary' : 'btn-outlined'}`}
-                  onClick={() => setInputMode('manual')}
-                >
+              <div className="pill-tabs" style={{ marginBottom: 20 }}>
+                <button className={`pill-tab ${inputMode === 'manual' ? 'active' : ''}`} onClick={() => setInputMode('manual')}>
                   Manual Entry
                 </button>
-                <button
-                  className={`btn ${inputMode === 'batch' ? 'btn-primary' : 'btn-outlined'}`}
-                  onClick={() => setInputMode('batch')}
-                >
-                  <FileSpreadsheet size={16} /> Upload CSV / XLSX
+                <button className={`pill-tab ${inputMode === 'batch' ? 'active' : ''}`} onClick={() => setInputMode('batch')}>
+                  Upload CSV / XLSX / JSON
                 </button>
               </div>
 
               {inputMode === 'manual' ? (
                 <form onSubmit={handlePredict}>
-                  <div className="grid-4" style={{ marginBottom: 16 }}>
-                    <div className="form-group">
-                      <label>Patient Ref (Non-PII)</label>
-                      <input value={form.patient_ref} onChange={(e) => setForm({ ...form, patient_ref: e.target.value })} required />
+                  <div className="grid-2">
+                    <div>
+                      <h4 style={{ marginTop: 0, marginBottom: 12, fontSize: 14 }}>Demographics &amp; Clinical Vitals</h4>
+                      <div className="grid-2" style={{ gap: 12 }}>
+                        <div className="form-group">
+                          <label>Patient Ref (Non-PII)</label>
+                          <input value={form.patient_ref} onChange={(e) => setForm({ ...form, patient_ref: e.target.value })} required />
+                        </div>
+                        <div className="form-group">
+                          <label>Age (1–120 yrs)</label>
+                          <input type="number" min="1" max="120" value={form.Age} onChange={(e) => setForm({ ...form, Age: Number(e.target.value) })} required />
+                        </div>
+                        <div className="form-group">
+                          <label>Sex</label>
+                          <select value={form.Sex} onChange={(e) => setForm({ ...form, Sex: e.target.value })}>
+                            <option value="M">M</option>
+                            <option value="F">F</option>
+                          </select>
+                        </div>
+                        <div className="form-group">
+                          <label>Resting BP (50–250 mmHg)</label>
+                          <input type="number" min="50" max="250" value={form.RestingBP} onChange={(e) => setForm({ ...form, RestingBP: Number(e.target.value) })} required />
+                        </div>
+                        <div className="form-group">
+                          <label>Cholesterol (0–600 mg/dL)</label>
+                          <input type="number" min="0" max="600" value={form.Cholesterol} onChange={(e) => setForm({ ...form, Cholesterol: Number(e.target.value) })} required />
+                          {Number(form.Cholesterol) === 0 && (
+                            <span style={{ fontSize: 11, color: '#B06000', background: 'var(--md-moderate-tint)', padding: '3px 6px', borderRadius: 4 }}>
+                              0 indicates missing lab value — imputation flag will be logged.
+                            </span>
+                          )}
+                        </div>
+                        <div className="form-group">
+                          <label>Fasting BS (&gt;120 mg/dL)</label>
+                          <select value={form.FastingBS} onChange={(e) => setForm({ ...form, FastingBS: Number(e.target.value) })}>
+                            <option value={0}>0 (No)</option>
+                            <option value={1}>1 (Yes)</option>
+                          </select>
+                        </div>
+                      </div>
                     </div>
-                    <div className="form-group">
-                      <label>Age (1–120 yrs)</label>
-                      <input type="number" min="1" max="120" value={form.Age} onChange={(e) => setForm({ ...form, Age: Number(e.target.value) })} required />
-                    </div>
-                    <div className="form-group">
-                      <label>Sex</label>
-                      <select value={form.Sex} onChange={(e) => setForm({ ...form, Sex: e.target.value })}>
-                        <option value="M">M</option>
-                        <option value="F">F</option>
-                      </select>
-                    </div>
-                    <div className="form-group">
-                      <label>Chest Pain Type</label>
-                      <select value={form.ChestPainType} onChange={(e) => setForm({ ...form, ChestPainType: e.target.value })}>
-                        <option value="ASY">ASY (Asymptomatic)</option>
-                        <option value="ATA">ATA (Atypical Angina)</option>
-                        <option value="NAP">NAP (Non-Anginal)</option>
-                        <option value="TA">TA (Typical Angina)</option>
-                      </select>
-                    </div>
-                    <div className="form-group">
-                      <label>Resting BP (50–250 mmHg)</label>
-                      <input type="number" min="50" max="250" value={form.RestingBP} onChange={(e) => setForm({ ...form, RestingBP: Number(e.target.value) })} required />
-                    </div>
-                    <div className="form-group">
-                      <label>Cholesterol (0–600 mg/dL)</label>
-                      <input type="number" min="0" max="600" value={form.Cholesterol} onChange={(e) => setForm({ ...form, Cholesterol: Number(e.target.value) })} required />
-                    </div>
-                    <div className="form-group">
-                      <label>Fasting BS (&gt;120 mg/dL)</label>
-                      <select value={form.FastingBS} onChange={(e) => setForm({ ...form, FastingBS: Number(e.target.value) })}>
-                        <option value={0}>0 (No)</option>
-                        <option value={1}>1 (Yes)</option>
-                      </select>
-                    </div>
-                    <div className="form-group">
-                      <label>Resting ECG</label>
-                      <select value={form.RestingECG} onChange={(e) => setForm({ ...form, RestingECG: e.target.value })}>
-                        <option value="Normal">Normal</option>
-                        <option value="ST">ST</option>
-                        <option value="LVH">LVH</option>
-                      </select>
-                    </div>
-                    <div className="form-group">
-                      <label>Max HR (60–220 bpm)</label>
-                      <input type="number" min="60" max="220" value={form.MaxHR} onChange={(e) => setForm({ ...form, MaxHR: Number(e.target.value) })} required />
-                    </div>
-                    <div className="form-group">
-                      <label>Exercise Angina</label>
-                      <select value={form.ExerciseAngina} onChange={(e) => setForm({ ...form, ExerciseAngina: e.target.value })}>
-                        <option value="N">N</option>
-                        <option value="Y">Y</option>
-                      </select>
-                    </div>
-                    <div className="form-group">
-                      <label>Oldpeak (-2.0 to 10.0)</label>
-                      <input type="number" step="0.1" min="-2" max="10" value={form.Oldpeak} onChange={(e) => setForm({ ...form, Oldpeak: Number(e.target.value) })} required />
-                    </div>
-                    <div className="form-group">
-                      <label>ST Slope</label>
-                      <select value={form.ST_Slope} onChange={(e) => setForm({ ...form, ST_Slope: e.target.value })}>
-                        <option value="Up">Up</option>
-                        <option value="Flat">Flat</option>
-                        <option value="Down">Down</option>
-                      </select>
+
+                    <div>
+                      <h4 style={{ marginTop: 0, marginBottom: 12, fontSize: 14 }}>Cardiac Exercise Metrics &amp; Context</h4>
+                      <div className="grid-2" style={{ gap: 12 }}>
+                        <div className="form-group">
+                          <label>Chest Pain Type</label>
+                          <select value={form.ChestPainType} onChange={(e) => setForm({ ...form, ChestPainType: e.target.value })}>
+                            <option value="ASY">ASY (Asymptomatic)</option>
+                            <option value="ATA">ATA (Atypical Angina)</option>
+                            <option value="NAP">NAP (Non-Anginal)</option>
+                            <option value="TA">TA (Typical Angina)</option>
+                          </select>
+                        </div>
+                        <div className="form-group">
+                          <label>Resting ECG</label>
+                          <select value={form.RestingECG} onChange={(e) => setForm({ ...form, RestingECG: e.target.value })}>
+                            <option value="Normal">Normal</option>
+                            <option value="ST">ST</option>
+                            <option value="LVH">LVH</option>
+                          </select>
+                        </div>
+                        <div className="form-group">
+                          <label>Max HR (60–220 bpm)</label>
+                          <input type="number" min="60" max="220" value={form.MaxHR} onChange={(e) => setForm({ ...form, MaxHR: Number(e.target.value) })} required />
+                        </div>
+                        <div className="form-group">
+                          <label>Exercise Angina</label>
+                          <select value={form.ExerciseAngina} onChange={(e) => setForm({ ...form, ExerciseAngina: e.target.value })}>
+                            <option value="N">N</option>
+                            <option value="Y">Y</option>
+                          </select>
+                        </div>
+                        <div className="form-group">
+                          <label>Oldpeak (-2.0 to 10.0)</label>
+                          <input type="number" step="0.1" min="-2" max="10" value={form.Oldpeak} onChange={(e) => setForm({ ...form, Oldpeak: Number(e.target.value) })} required />
+                        </div>
+                        <div className="form-group">
+                          <label>ST Slope</label>
+                          <select value={form.ST_Slope} onChange={(e) => setForm({ ...form, ST_Slope: e.target.value })}>
+                            <option value="Up">Up</option>
+                            <option value="Flat">Flat</option>
+                            <option value="Down">Down</option>
+                          </select>
+                        </div>
+                      </div>
                     </div>
                   </div>
-                  <button className="btn btn-primary" type="submit">
-                    Run Risk Assessment
-                  </button>
+
+                  <div style={{ marginTop: 18, paddingTop: 14, borderTop: '1px solid var(--md-border-light)' }}>
+                    <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 10 }}>
+                      Optional SaaS Context {liveBmi && <span className="badge badge-low" style={{ marginLeft: 8 }}>BMI: {liveBmi} kg/m²</span>}
+                    </div>
+                    <div className="grid-4" style={{ gap: 12 }}>
+                      <div className="form-group">
+                        <label>Height (cm)</label>
+                        <input type="number" min="50" max="250" value={form.Height_cm} onChange={(e) => setForm({ ...form, Height_cm: Number(e.target.value) })} />
+                      </div>
+                      <div className="form-group">
+                        <label>Weight (kg)</label>
+                        <input type="number" min="15" max="350" value={form.Weight_kg} onChange={(e) => setForm({ ...form, Weight_kg: Number(e.target.value) })} />
+                      </div>
+                      <div className="form-group">
+                        <label>Smoking Status</label>
+                        <select value={form.SmokingStatus} onChange={(e) => setForm({ ...form, SmokingStatus: e.target.value })}>
+                          <option value="Never">Never</option>
+                          <option value="Former">Former</option>
+                          <option value="Current">Current</option>
+                        </select>
+                      </div>
+                      <div className="form-group">
+                        <label>Diabetes Status</label>
+                        <select value={form.DiabetesStatus} onChange={(e) => setForm({ ...form, DiabetesStatus: e.target.value })}>
+                          <option value="None">None</option>
+                          <option value="Type_1">Type 1</option>
+                          <option value="Type_2">Type 2</option>
+                        </select>
+                      </div>
+                      <div className="form-group">
+                        <label>Encounter Type</label>
+                        <select value={form.EncounterType} onChange={(e) => setForm({ ...form, EncounterType: e.target.value })}>
+                          <option value="Routine Health Maintenance">Routine Health Maintenance</option>
+                          <option value="Pre-Operative Clearance">Pre-Operative Clearance</option>
+                          <option value="Specialist Follow-Up">Specialist Follow-Up</option>
+                        </select>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="sticky-bar">
+                    <div style={{ fontSize: 13, color: 'var(--md-text-secondary)' }}>
+                      Live Data Completeness: <b className="tabular-nums" style={{ color: 'var(--md-text-primary)' }}>{liveCompleteness}%</b>
+                    </div>
+                    <div style={{ display: 'flex', gap: 10 }}>
+                      <button type="button" className="btn btn-outlined" onClick={() => setForm(INITIAL_FORM)}>
+                        <RotateCcw size={15} /> Reset Form
+                      </button>
+                      <button className="btn btn-primary" type="submit">
+                        Run Risk Assessment →
+                      </button>
+                    </div>
+                  </div>
                 </form>
               ) : (
                 <div>
                   <div style={{ display: 'flex', gap: 12, alignItems: 'center', marginBottom: 16 }}>
-                    <input
-                      type="file"
-                      accept=".csv,.xlsx"
-                      onChange={(e) => e.target.files?.[0] && handleBatchUpload(e.target.files[0])}
-                    />
+                    <input type="file" accept=".csv,.xlsx,.json" onChange={(e) => e.target.files?.[0] && handleBatchUpload(e.target.files[0])} />
                     <button
                       type="button"
                       className="btn btn-outlined"
@@ -578,22 +738,110 @@ export default function App() {
                       <Download size={15} /> Sample CSV Template
                     </button>
                   </div>
+
                   {batchPreview && (
                     <div style={{ marginTop: 16 }}>
                       <div style={{ fontSize: 14, marginBottom: 10 }}>
-                        File: <b>{batchPreview.filename}</b> — Valid: {batchPreview.valid_records} /{' '}
-                        {batchPreview.total_records}
+                        File: <b>{batchPreview.filename}</b> — Valid: <b>{batchPreview.valid_records}</b> / {batchPreview.total_records}
                       </div>
                       {batchPreview.errors?.length > 0 && (
-                        <div style={{ marginBottom: 12, fontSize: 12, color: 'var(--md-high)' }}>
+                        <div style={{ marginBottom: 12, padding: 10, background: 'var(--md-high-tint)', borderRadius: 8, fontSize: 12, color: 'var(--md-high)' }}>
                           {batchPreview.errors.map((err, i) => (
                             <div key={i}>Row {err.row}: {err.error}</div>
                           ))}
                         </div>
                       )}
+                      {batchPreview.preview?.length > 0 && (
+                        <table style={{ marginBottom: 14 }}>
+                          <thead>
+                            <tr>
+                              <th>Patient Ref</th>
+                              <th>Age / Sex</th>
+                              <th>BP</th>
+                              <th>Cholesterol</th>
+                              <th>MaxHR</th>
+                              <th>ST Slope</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {batchPreview.preview.map((row, idx) => (
+                              <tr key={idx}>
+                                <td>{row.patient_ref}</td>
+                                <td className="tabular-nums">{row.Age} / {row.Sex}</td>
+                                <td className="tabular-nums">{row.RestingBP}</td>
+                                <td className="tabular-nums">{row.Cholesterol}</td>
+                                <td className="tabular-nums">{row.MaxHR}</td>
+                                <td>{row.ST_Slope}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      )}
                       <button className="btn btn-primary" onClick={handleRunBatch}>
                         Run Batch Analysis
                       </button>
+                    </div>
+                  )}
+
+                  {batchResults && (
+                    <div style={{ marginTop: 20 }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+                        <div className="pill-tabs">
+                          <button className={`pill-tab ${triageTab === 'review' ? 'active' : ''}`} onClick={() => setTriageTab('review')}>
+                            Needs Review First ({flaggedBatchRows.length})
+                          </button>
+                          <button className={`pill-tab ${triageTab === 'all' ? 'active' : ''}`} onClick={() => setTriageTab('all')}>
+                            All Records ({batchResults.length})
+                          </button>
+                        </div>
+                        {flaggedBatchRows.length > 0 && (
+                          <button
+                            className="btn btn-outlined"
+                            onClick={() => {
+                              const header = 'patient_ref,risk_probability,risk_tier,data_completeness\n';
+                              const body = flaggedBatchRows.map((r) => `${r.patient_ref},${r.prediction_probability},${r.risk_tier},${r.data_completeness}`).join('\n');
+                              const blob = new Blob([header + body], { type: 'text/csv' });
+                              const url = URL.createObjectURL(blob);
+                              const a = document.createElement('a');
+                              a.href = url;
+                              a.download = 'healthsync_flagged_triage.csv';
+                              a.click();
+                              URL.revokeObjectURL(url);
+                            }}
+                          >
+                            <Download size={14} /> Export Flagged CSV
+                          </button>
+                        )}
+                      </div>
+                      <table>
+                        <thead>
+                          <tr>
+                            <th>Patient Ref</th>
+                            <th>P(CVD)</th>
+                            <th>Risk Tier</th>
+                            <th>Flags</th>
+                            <th>Action</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {displayedBatchRows.map((r) => (
+                            <tr key={r.id}>
+                              <td className="tabular-nums">{r.patient_ref}</td>
+                              <td className="tabular-nums">{(r.prediction_probability * 100).toFixed(1)}%</td>
+                              <td><RiskBadge tier={r.risk_tier} /></td>
+                              <td>
+                                {r.cholesterol === 0 && <span className="badge badge-moderate" style={{ marginRight: 4 }}>Chol Imputed</span>}
+                                {r.ood_flags?.length > 0 && <span className="badge badge-moderate">OOD</span>}
+                              </td>
+                              <td>
+                                <button className="btn btn-outlined" style={{ padding: '4px 10px', fontSize: 12 }} onClick={() => openAssessmentDetail(r.id)}>
+                                  Inspect
+                                </button>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
                     </div>
                   )}
                 </div>
@@ -602,12 +850,27 @@ export default function App() {
           )}
 
           {screen === 'results' && activeResult && (
-            <div className="grid-2">
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+              <div className="card" style={{ padding: '12px 18px', display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--md-text-secondary)', marginRight: 4 }}>Inputs:</span>
+                {activeBaseline && (
+                  <>
+                    <span className="badge" style={{ background: '#F1F3F4', color: 'var(--md-text-primary)' }}>{activeBaseline.Age}y / {activeBaseline.Sex}</span>
+                    <span className="badge" style={{ background: '#F1F3F4', color: 'var(--md-text-primary)' }}>BP {activeBaseline.RestingBP} mmHg</span>
+                    <span className="badge" style={{ background: '#F1F3F4', color: 'var(--md-text-primary)' }}>Chol {activeBaseline.Cholesterol} mg/dL</span>
+                    <span className="badge" style={{ background: '#F1F3F4', color: 'var(--md-text-primary)' }}>HR {activeBaseline.MaxHR} bpm</span>
+                    <span className="badge" style={{ background: '#F1F3F4', color: 'var(--md-text-primary)' }}>Oldpeak {activeBaseline.Oldpeak}</span>
+                    <span className="badge" style={{ background: '#F1F3F4', color: 'var(--md-text-primary)' }}>{activeBaseline.ChestPainType} · {activeBaseline.ST_Slope}</span>
+                  </>
+                )}
+              </div>
+              <div className="grid-2">
               <div className="card">
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12, flexWrap: 'wrap' }}>
                   <div>
                     <div style={{ fontSize: 12, color: 'var(--md-text-secondary)' }}>
-                      Patient Ref: {activeResult.patient_ref}
+                      Patient Ref: <b className="tabular-nums">{activeResult.patient_ref}</b>
+                      {activeResult.bmi && <span> · BMI {activeResult.bmi} kg/m²</span>}
                     </div>
                     <div className="tabular-nums" style={{ fontSize: 36, fontWeight: 700, margin: '6px 0' }}>
                       {(activeResult.prediction_probability * 100).toFixed(1)}%
@@ -619,17 +882,24 @@ export default function App() {
                     </div>
                     <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
                       <RiskBadge tier={activeResult.risk_tier} />
+                      {activeResult.cholesterol === 0 && (
+                        <span className="badge badge-moderate">Cholesterol Imputed</span>
+                      )}
                       {activeResult.ood_flags?.length > 0 && (
-                        <span className="badge badge-moderate">Outside Training Distribution</span>
+                        <span className="badge badge-moderate" title={activeResult.ood_flags.join('; ')}>
+                          <AlertTriangle size={12} /> Outside Training Distribution
+                        </span>
+                      )}
+                      {activeResult.longitudinal_delta != null && (
+                        <span className="badge" style={{ background: '#F1F3F4', color: 'var(--md-text-primary)' }}>
+                          {activeResult.longitudinal_delta > 0 ? '↑' : '↓'} {Math.abs(activeResult.longitudinal_delta)}% vs. {activeResult.previous_date}
+                        </span>
                       )}
                     </div>
                   </div>
                   <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                    <button
-                      className="btn btn-outlined"
-                      onClick={() => api.downloadPdf(activeResult.id, activeResult.patient_ref)}
-                    >
-                      <Download size={16} /> Export PDF
+                    <button className="btn btn-primary" onClick={() => api.downloadPdf(activeResult.id, activeResult.patient_ref)}>
+                      <Download size={16} /> Export 1-Page PDF
                     </button>
                     <button
                       className="btn btn-outlined"
@@ -645,19 +915,36 @@ export default function App() {
                     <button className="btn btn-outlined" onClick={() => setShowOverride(!showOverride)}>
                       Flag / Disagree
                     </button>
-                    <button
-                      className="btn btn-outlined"
-                      onClick={() => api.downloadFhir(activeResult.id, activeResult.patient_ref)}
-                    >
+                    <button className="btn btn-outlined" onClick={() => api.downloadFhir(activeResult.id, activeResult.patient_ref)}>
                       FHIR R4
                     </button>
                   </div>
                 </div>
+
                 <p style={{ fontSize: 13, color: 'var(--md-text-secondary)', marginTop: 14 }}>
                   {activeResult.clinical_summary}
                 </p>
+
+                {activeResult.longitudinal_diff && (
+                  <div style={{ padding: 10, background: 'var(--md-canvas)', borderRadius: 8, border: '1px solid var(--md-border-light)', fontSize: 12, marginBottom: 12 }}>
+                    <b>Missing-Data-Aware Longitudinal Diff:</b>
+                    {activeResult.longitudinal_diff.physiological?.length > 0 && (
+                      <div style={{ color: 'var(--md-text-primary)', marginTop: 4 }}>
+                        Physiological changes: {activeResult.longitudinal_diff.physiological.join(' · ')}
+                      </div>
+                    )}
+                    {activeResult.longitudinal_diff.missing_artifacts?.length > 0 && (
+                      <div style={{ color: '#B06000', marginTop: 4 }}>
+                        Missingness artifact: {activeResult.longitudinal_diff.missing_artifacts.join(' · ')}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                <LongitudinalSparkline history={activeResult.longitudinal_history} />
+
                 {showOverride && (
-                  <div style={{ padding: 12, background: 'var(--md-moderate-tint)', borderRadius: 8, marginBottom: 12 }}>
+                  <div style={{ padding: 12, background: 'var(--md-moderate-tint)', borderRadius: 8, margin: '12px 0' }}>
                     <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 6 }}>Record Clinician Override / Disagreement</div>
                     <select value={overrideReason} onChange={(e) => setOverrideReason(e.target.value)} style={{ width: '100%', padding: 6, marginBottom: 6 }}>
                       <option value="Borderline labs">Borderline labs</option>
@@ -678,17 +965,19 @@ export default function App() {
                         setShowOverride(false);
                         setOverrideNote('');
                         pushToast('Override logged to audit trail');
+                        loadWorkspace();
                       }}
                     >
                       Submit Override
                     </button>
                   </div>
                 )}
-                <div style={{ fontSize: 12, color: 'var(--md-text-secondary)' }}>
-                  Data Completeness: <b className="tabular-nums">{activeResult.data_completeness}%</b>
+
+                <div style={{ fontSize: 12, color: 'var(--md-text-secondary)', marginTop: 10 }}>
+                  Data Completeness: <b className="tabular-nums">{activeResult.data_completeness}%</b> · Model: {activeResult.model_version}
                 </div>
 
-                <h4 style={{ marginTop: 20, marginBottom: 10 }}>Integrated Gradients Feature Attributions</h4>
+                <h4 style={{ marginTop: 18, marginBottom: 10 }}>Integrated Gradients Feature Attributions</h4>
                 {(activeResult.attributions || []).slice(0, 8).map((a) => {
                   const pct = Math.min(100, Math.abs(a.attribution_value) * 400);
                   const isPos = a.attribution_value > 0;
@@ -699,13 +988,7 @@ export default function App() {
                         <span className="tabular-nums">{a.attribution_value > 0 ? '+' : ''}{a.attribution_value.toFixed(4)}</span>
                       </div>
                       <div style={{ height: 6, background: '#F1F3F4', borderRadius: 4, overflow: 'hidden' }}>
-                        <div
-                          style={{
-                            width: `${pct}%`,
-                            height: '100%',
-                            background: isPos ? 'var(--md-high)' : 'var(--md-low)',
-                          }}
-                        />
+                        <div style={{ width: `${pct}%`, height: '100%', background: isPos ? 'var(--md-high)' : 'var(--md-low)' }} />
                       </div>
                     </div>
                   );
@@ -715,10 +998,12 @@ export default function App() {
               <div className="card">
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <h3 style={{ marginTop: 0, fontSize: 16 }}>Interactive "What-If" Counterfactual Simulation</h3>
-                  <span style={{ fontSize: 11, color: 'var(--md-text-secondary)' }}>Age &amp; Sex Locked</span>
+                  <span className="badge" style={{ background: '#F1F3F4', color: 'var(--md-text-secondary)' }}>
+                    <Lock size={12} /> Age &amp; Sex Locked
+                  </span>
                 </div>
                 <p style={{ fontSize: 12, color: 'var(--md-text-secondary)' }}>
-                  Adjust modifiable clinical parameters or compute the minimum change needed to drop risk tier.
+                  Adjust modifiable clinical targets or compute the minimum change needed to drop risk tier.
                 </p>
                 <button
                   className="btn btn-outlined"
@@ -727,51 +1012,76 @@ export default function App() {
                     if (!activeBaseline) return;
                     const best = await api.minimumCounterfactual(activeBaseline);
                     if (best) {
-                      setCfOverrides(best.overrides);
+                      setCfOverrides({ ...cfOverrides, ...best.overrides });
                       setCfResult(best);
-                      pushToast('Minimum counterfactual computed');
+                      pushToast(
+                        best.already_lowest_tier
+                          ? 'Patient is already in Low Risk tier'
+                          : 'Minimum counterfactual computed'
+                      );
                     }
                   }}
                 >
                   Find Minimum Change to Drop Tier
                 </button>
-                <div className="form-group" style={{ marginBottom: 14 }}>
-                  <label>Cholesterol: {cfOverrides.Cholesterol} mg/dL</label>
+                <div className="form-group" style={{ marginBottom: 12 }}>
+                  <label>
+                    Cholesterol: {cfOverrides.Cholesterol === 0 ? '0 (Missing / Imputed 237 mg/dL)' : `${cfOverrides.Cholesterol} mg/dL`}
+                  </label>
                   <input
                     type="range"
                     min="100"
-                    max="400"
-                    value={cfOverrides.Cholesterol}
+                    max={Math.max(400, Number(cfOverrides.Cholesterol) || 237)}
+                    value={cfOverrides.Cholesterol === 0 ? 237 : cfOverrides.Cholesterol}
                     onChange={(e) => handleCounterfactual({ ...cfOverrides, Cholesterol: Number(e.target.value) })}
                   />
                 </div>
-                <div className="form-group" style={{ marginBottom: 14 }}>
+                <div className="form-group" style={{ marginBottom: 12 }}>
                   <label>Resting BP: {cfOverrides.RestingBP} mmHg</label>
-                  <input
-                    type="range"
-                    min="80"
-                    max="220"
-                    value={cfOverrides.RestingBP}
-                    onChange={(e) => handleCounterfactual({ ...cfOverrides, RestingBP: Number(e.target.value) })}
-                  />
+                  <input type="range" min="50" max="250" value={cfOverrides.RestingBP} onChange={(e) => handleCounterfactual({ ...cfOverrides, RestingBP: Number(e.target.value) })} />
                 </div>
-                <div className="form-group" style={{ marginBottom: 18 }}>
+                <div className="form-group" style={{ marginBottom: 12 }}>
                   <label>Max HR: {cfOverrides.MaxHR} bpm</label>
-                  <input
-                    type="range"
-                    min="70"
-                    max="210"
-                    value={cfOverrides.MaxHR}
-                    onChange={(e) => handleCounterfactual({ ...cfOverrides, MaxHR: Number(e.target.value) })}
-                  />
+                  <input type="range" min="60" max="220" value={cfOverrides.MaxHR} onChange={(e) => handleCounterfactual({ ...cfOverrides, MaxHR: Number(e.target.value) })} />
+                </div>
+                <div className="grid-2" style={{ gap: 10, marginBottom: 14 }}>
+                  <div className="form-group">
+                    <label>Oldpeak: {cfOverrides.Oldpeak}</label>
+                    <input type="range" step="0.1" min="-2" max="10" value={cfOverrides.Oldpeak} onChange={(e) => handleCounterfactual({ ...cfOverrides, Oldpeak: Number(e.target.value) })} />
+                  </div>
+                  <div className="form-group">
+                    <label>Fasting BS (&gt;120 mg/dL)</label>
+                    <select value={cfOverrides.FastingBS} onChange={(e) => handleCounterfactual({ ...cfOverrides, FastingBS: Number(e.target.value) })}>
+                      <option value={0}>0 (Normal)</option>
+                      <option value={1}>1 (Elevated)</option>
+                    </select>
+                  </div>
                 </div>
                 {cfResult && (
-                  <div style={{ padding: 14, background: 'var(--md-canvas)', borderRadius: 8, border: '1px solid var(--md-border)' }}>
-                    <div style={{ fontSize: 12, color: 'var(--md-text-secondary)' }}>Simulated Risk</div>
-                    <div className="tabular-nums" style={{ fontSize: 28, fontWeight: 700, margin: '4px 0' }}>
-                      {(cfResult.simulated_probability * 100).toFixed(1)}%
+                  <div style={{ padding: 14, background: 'var(--md-canvas)', borderRadius: 8, border: '1px solid var(--md-border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <div>
+                      <div style={{ fontSize: 12, color: 'var(--md-text-secondary)' }}>
+                        Before → After: {(activeResult.prediction_probability * 100).toFixed(1)}% → {(cfResult.simulated_probability * 100).toFixed(1)}%
+                      </div>
+                      <div className="tabular-nums" style={{ fontSize: 26, fontWeight: 700, margin: '4px 0' }}>
+                        {(cfResult.simulated_probability * 100).toFixed(1)}%
+                      </div>
+                      <RiskBadge tier={cfResult.simulated_tier} />
                     </div>
-                    <RiskBadge tier={cfResult.simulated_tier} />
+                    <button
+                      className="btn btn-primary"
+                      onClick={async () => {
+                        await api.saveCounterfactual(activeResult.id, {
+                          modified_features: cfOverrides,
+                          simulated_probability: cfResult.simulated_probability,
+                          simulated_tier: cfResult.simulated_tier,
+                        });
+                        pushToast('Scenario saved');
+                        loadWorkspace();
+                      }}
+                    >
+                      <Save size={15} /> Save Scenario
+                    </button>
                   </div>
                 )}
 
@@ -813,29 +1123,27 @@ export default function App() {
                   Save Notes
                 </button>
               </div>
+              </div>
             </div>
           )}
 
           {screen === 'history' && (
             <div className="card">
-              <div style={{ display: 'flex', gap: 12, marginBottom: 16 }}>
+              <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'center', marginBottom: 16 }}>
                 <input
                   placeholder="Filter by Patient Ref..."
                   value={filterRef}
                   onChange={(e) => setFilterRef(e.target.value)}
                   style={{ padding: '8px 12px', border: '1px solid var(--md-border)', borderRadius: 6 }}
                 />
-                <select
-                  value={filterTier}
-                  onChange={(e) => setFilterTier(e.target.value)}
-                  style={{ padding: '8px 12px', border: '1px solid var(--md-border)', borderRadius: 6 }}
-                >
-                  <option value="">All Risk Tiers</option>
-                  <option value="Low">Low</option>
-                  <option value="Moderate">Moderate</option>
-                  <option value="High">High</option>
-                </select>
-                <button className="btn btn-outlined" onClick={() => api.downloadCsv()}>
+                <div className="pill-tabs">
+                  {['All', 'High', 'Moderate', 'Low', 'Flagged', 'Batch'].map((f) => (
+                    <button key={f} className={`pill-tab ${historyFilter === f ? 'active' : ''}`} onClick={() => setHistoryFilter(f)}>
+                      {f}
+                    </button>
+                  ))}
+                </div>
+                <button className="btn btn-outlined" style={{ marginLeft: 'auto' }} onClick={() => api.downloadCsv()}>
                   <Download size={16} /> Export CSV
                 </button>
               </div>
@@ -848,23 +1156,26 @@ export default function App() {
                     <th>Risk Tier</th>
                     <th>Completeness</th>
                     <th>Source</th>
-                    <th>Action</th>
+                    <th>Actions</th>
                   </tr>
                 </thead>
                 <tbody>
                   {filteredAssessments.map((a) => (
                     <tr key={a.id}>
                       <td className="tabular-nums">#{a.id}</td>
-                      <td className="tabular-nums">{a.patient_ref}</td>
-                      <td className="tabular-nums">{(a.prediction_probability * 100).toFixed(1)}%</td>
-                      <td>
-                        <RiskBadge tier={a.risk_tier} />
+                      <td className="tabular-nums">
+                        {a.patient_ref} {a.is_flagged && <span className="badge badge-moderate" style={{ marginLeft: 4 }}>Override</span>}
                       </td>
+                      <td className="tabular-nums">{(a.prediction_probability * 100).toFixed(1)}%</td>
+                      <td><RiskBadge tier={a.risk_tier} /></td>
                       <td className="tabular-nums">{a.data_completeness}%</td>
                       <td>{a.input_source}</td>
-                      <td>
+                      <td style={{ display: 'flex', gap: 6 }}>
                         <button className="btn btn-outlined" style={{ padding: '4px 10px', fontSize: 12 }} onClick={() => openAssessmentDetail(a.id)}>
                           View
+                        </button>
+                        <button className="btn btn-outlined" style={{ padding: '4px 10px', fontSize: 12 }} onClick={() => api.downloadPdf(a.id, a.patient_ref)}>
+                          PDF
                         </button>
                       </td>
                     </tr>
@@ -875,29 +1186,82 @@ export default function App() {
           )}
 
           {screen === 'settings' && (
-            <div className="card">
-              <h3 style={{ marginTop: 0 }}>Model & System Configuration</h3>
-              <p style={{ fontSize: 13, color: 'var(--md-text-secondary)' }}>
-                Active Engine: <b>{health?.model_version}</b> | Features: <b>{health?.features_count}</b> |
-                Calibration Temperature: <b>{health?.temperature}</b>
-              </p>
-              <p style={{ fontSize: 13, color: 'var(--md-text-secondary)' }}>
-                5-Fold CV Mean Accuracy:{' '}
-                <b>{((health?.training_metrics?.mean_cv_accuracy ?? 0) * 100).toFixed(2)}%</b> (n=
-                {health?.training_metrics?.dataset_size ?? 918})
-              </p>
-              <div style={{ display: 'flex', gap: 10 }}>
-                <button className="btn btn-primary" onClick={() => api.downloadCsv()}>
-                  <Download size={16} /> Download Full CSV Backup
-                </button>
-                <button className="btn btn-outlined" onClick={() => api.downloadSnapshot()}>
-                  <Download size={16} /> Download Snapshot (.zip)
-                </button>
+            <div className="grid-2">
+              <div className="card">
+                <h3 style={{ marginTop: 0 }}>Model &amp; Data Governance</h3>
+                <p style={{ fontSize: 13, color: 'var(--md-text-secondary)' }}>
+                  Active Engine: <b>{health?.model_version}</b> | Encoded Features: <b>{health?.features_count}</b> |
+                  Calibration Temperature (T): <b>{health?.temperature}</b>
+                </p>
+                <p style={{ fontSize: 13, color: 'var(--md-text-secondary)' }}>
+                  Stratified 5-Fold CV Mean Accuracy:{' '}
+                  <b>{((health?.training_metrics?.mean_cv_accuracy ?? 0) * 100).toFixed(2)}%</b> (n=
+                  {health?.training_metrics?.dataset_size ?? 918}, UCI + Kaggle Heart Failure cohorts)
+                </p>
+                <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginTop: 16 }}>
+                  <button className="btn btn-outlined" onClick={() => api.downloadCsv()}>
+                    <Download size={16} /> Export All CSV
+                  </button>
+                  <button className="btn btn-outlined" onClick={() => api.downloadSnapshot()}>
+                    <Download size={16} /> Download Snapshot (.zip)
+                  </button>
+                  <button className="btn btn-outlined" style={{ color: 'var(--md-high)', borderColor: 'var(--md-high)' }} onClick={() => setShowResetModal(true)}>
+                    <Trash2 size={16} /> Clear Local Database
+                  </button>
+                </div>
+              </div>
+
+              <div className="card">
+                <h3 style={{ marginTop: 0 }}>Audit Trail Log</h3>
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Action</th>
+                      <th>Target</th>
+                      <th>Details</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {auditLogs.slice(0, 8).map((log) => (
+                      <tr key={log.id}>
+                        <td><b>{log.action}</b></td>
+                        <td className="tabular-nums">{log.target_ref}</td>
+                        <td>{log.details}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               </div>
             </div>
           )}
         </main>
       </div>
+
+      {showResetModal && (
+        <div className="modal-backdrop">
+          <div className="card" style={{ width: 400 }}>
+            <h3 style={{ marginTop: 0, color: 'var(--md-high)' }}>Clear Local Database?</h3>
+            <p style={{ fontSize: 13, color: 'var(--md-text-secondary)' }}>
+              This permanently removes all stored assessments, overrides, and batch logs from PostgreSQL. Audit logs remain recorded.
+            </p>
+            <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end', marginTop: 16 }}>
+              <button className="btn btn-outlined" onClick={() => setShowResetModal(false)}>Cancel</button>
+              <button
+                className="btn btn-primary"
+                style={{ background: 'var(--md-high)' }}
+                onClick={async () => {
+                  await api.resetDatabase();
+                  setShowResetModal(false);
+                  pushToast('Local database cleared');
+                  loadWorkspace();
+                }}
+              >
+                Confirm Clear
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <div className="toast-stack">
         {toasts.map((t) => (

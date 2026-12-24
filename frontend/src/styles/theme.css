@@ -296,3 +296,59 @@ td {
   min-width: 260px;
   max-width: 380px;
 }
+
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid var(--md-primary);
+  outline-offset: 2px;
+}
+
+.sticky-bar {
+  position: sticky;
+  bottom: 0;
+  background: var(--md-surface);
+  border-top: 1px solid var(--md-border);
+  padding: 14px 20px;
+  margin: 20px -22px -22px;
+  border-radius: 0 0 12px 12px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+
+.pill-tabs {
+  display: inline-flex;
+  background: #F1F3F4;
+  padding: 4px;
+  border-radius: 10px;
+  gap: 4px;
+}
+
+.pill-tab {
+  border: none;
+  background: transparent;
+  padding: 7px 14px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--md-text-secondary);
+  cursor: pointer;
+}
+
+.pill-tab.active {
+  background: var(--md-surface);
+  color: var(--md-primary);
+  box-shadow: 0 1px 2px rgba(60, 64, 67, 0.12);
+}
+
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(32, 33, 36, 0.45);
+  display: grid;
+  place-items: center;
+  z-index: 1100;
+}

@@ -142,4 +142,18 @@ export const api = {
     a.click();
     URL.revokeObjectURL(url);
   },
+  async saveCounterfactual(id, payload) {
+    return (
+      await request(`/assessments/${id}/counterfactuals`, {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      })
+    ).json();
+  },
+  async getAuditLogs() {
+    return (await request('/audit-logs')).json();
+  },
+  async resetDatabase() {
+    return (await request('/database/reset', { method: 'POST' })).json();
+  },
 };

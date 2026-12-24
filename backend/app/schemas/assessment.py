@@ -65,31 +65,7 @@ class OverrideRequest(BaseModel):
     note: str = Field(default="", max_length=1000)
 
 
-class AttributionItem(BaseModel):
-    feature_name: str
-    attribution_value: float
-
-
-class AssessmentResponse(BaseModel):
-    id: int
-    patient_ref: str
-    prediction_probability: float
-    risk_tier: str
-    data_completeness: float
-    clinical_summary: str
-    longitudinal_delta: Optional[float] = None
-    previous_date: Optional[str] = None
-    bmi: Optional[float] = None
-    model_version: str
-    attributions: List[AttributionItem]
-    created_at: str
-
-
-class NotificationOut(BaseModel):
-    id: int
-    title: str
-    message: str
-    severity: str
-    is_read: bool
-    assessment_id: Optional[int] = None
-    created_at: str
+class CounterfactualSaveRequest(BaseModel):
+    modified_features: Dict[str, Any]
+    simulated_probability: float = Field(..., ge=0.0, le=1.0)
+    simulated_tier: Literal["Low", "Moderate", "High"]

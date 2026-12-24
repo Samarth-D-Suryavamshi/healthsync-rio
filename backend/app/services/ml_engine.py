@@ -1,5 +1,4 @@
 import json
-import os
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
 
@@ -83,35 +82,38 @@ class MLEngine:
         if metrics_path.exists():
             with open(metrics_path, "r", encoding="utf-8") as f:
                 self.training_metrics = json.load(f)
+        # Cold-start smoke verification to fail fast on corrupted artifacts
+        dummy = np.zeros((1, len(self.feature_names)), dtype=np.float32)
+        _ = self.model(tf.convert_to_tensor(dummy, dtype=tf.float32), training=False)
         self.loaded = True
 
-    def _prepare_features(self, record: Dict[str, Any]) -> np.ndarray:
-        chol = int(record["Cholesterol"])
-        chol_missing = 1 if chol == 0 else 0
-        chol_imputed = 237.0 if chol == 0 else float(chol)
-
-        df = pd.DataFrame(
-            [
+    def _prepare_batch_features(self, records: List[Dict[str, Any]]) -> np.ndarray:
+        rows = []
+        for record in records:
+            chol = int(record["Cholesterol"])
+            rows.append(
                 {
                     "Age": int(record["Age"]),
                     "RestingBP": int(record["RestingBP"]),
-                    "Cholesterol": chol_imputed,
+                    "Cholesterol": 237.0 if chol == 0 else float(chol),
                     "FastingBS": int(record["FastingBS"]),
                     "MaxHR": int(record["MaxHR"]),
                     "Oldpeak": float(record["Oldpeak"]),
-                    "cholesterol_missing": chol_missing,
+                    "cholesterol_missing": 1 if chol == 0 else 0,
                     "Sex": record["Sex"],
                     "ChestPainType": record["ChestPainType"],
                     "RestingECG": record["RestingECG"],
                     "ExerciseAngina": record["ExerciseAngina"],
                     "ST_Slope": record["ST_Slope"],
                 }
-            ]
-        )
-        transformed = self.preprocessor.transform(df)
+            )
+        transformed = self.preprocessor.transform(pd.DataFrame(rows))
         if hasattr(transformed, "toarray"):
             transformed = transformed.toarray()
         return np.asarray(transformed, dtype=np.float32)
+
+    def _prepare_features(self, record: Dict[str, Any]) -> np.ndarray:
+        return self._prepare_batch_features([record])
 
     def _predict_prob(self, x_tensor: tf.Tensor) -> tf.Tensor:
         out = self.model(x_tensor, training=False)
@@ -167,6 +169,7 @@ class MLEngine:
         bp = int(record.get("RestingBP", 120))
         chol = int(record.get("Cholesterol", 200))
         hr = int(record.get("MaxHR", 150))
+        oldpeak = float(record.get("Oldpeak", 0.0))
         if age < 28 or age > 77:
             flags.append(f"Age {age} outside training cohort (28–77)")
         if bp < 92 or bp > 200:
@@ -175,38 +178,148 @@ class MLEngine:
             flags.append(f"Cholesterol {chol} > 400 mg/dL")
         if hr < 60 or hr > 202:
             flags.append(f"MaxHR {hr} outside training cohort (60–202 bpm)")
+        if oldpeak < -1.0 or oldpeak > 4.5:
+            flags.append(f"Oldpeak {oldpeak} outside training cohort (-1.0–4.5)")
         return flags
 
     def compute_sensitivity_band(self, record: Dict[str, Any], base_prob: float) -> float:
-        deltas = []
+        perturbed_list = []
         for bp_d, chol_d in [(-5, -15), (5, 15)]:
             perturbed = dict(record)
             perturbed["RestingBP"] = max(50, min(250, int(record["RestingBP"]) + bp_d))
             if int(record["Cholesterol"]) > 0:
                 perturbed["Cholesterol"] = max(50, min(600, int(record["Cholesterol"]) + chol_d))
-            x_np = self._prepare_features(perturbed)
-            p = float(self._predict_prob(tf.convert_to_tensor(x_np, dtype=tf.float32)).numpy()[0][0])
-            deltas.append(abs(p - base_prob))
+            perturbed_list.append(perturbed)
+        x_np = self._prepare_batch_features(perturbed_list)
+        probs = self._predict_prob(tf.convert_to_tensor(x_np, dtype=tf.float32)).numpy().flatten()
+        deltas = [abs(float(p) - base_prob) for p in probs]
         return round(max(deltas) if deltas else 0.0, 4)
 
     def find_minimum_counterfactual(self, baseline_record: Dict[str, Any]) -> Dict[str, Any]:
+        if not self.loaded:
+            self.load_artifacts()
+
+        raw_chol = int(baseline_record["Cholesterol"])
+        base_chol = raw_chol if raw_chol > 0 else 237
+        base_bp = int(baseline_record["RestingBP"])
+        base_hr = int(baseline_record["MaxHR"])
+        base_oldpeak = float(baseline_record["Oldpeak"])
+        base_fbs = int(baseline_record["FastingBS"])
+
+        base_x = self._prepare_features(baseline_record)
+        base_prob = float(self._predict_prob(tf.convert_to_tensor(base_x, dtype=tf.float32)).numpy()[0][0])
+        base_tier = classify_risk_tier(base_prob)
+
+        if base_tier == "Low":
+            return {
+                "already_lowest_tier": True,
+                "overrides": {
+                    "Cholesterol": raw_chol,
+                    "RestingBP": base_bp,
+                    "MaxHR": base_hr,
+                    "Oldpeak": base_oldpeak,
+                    "FastingBS": base_fbs,
+                },
+                "simulated_probability": round(base_prob, 4),
+                "simulated_tier": base_tier,
+            }
+
+        chol_opts = [base_chol] + [v for v in (220, 200, 180, 160) if v < base_chol]
+        bp_opts = [base_bp] + [v for v in (130, 120, 110) if v < base_bp]
+        hr_opts = [base_hr] + [v for v in (150, 165, 180) if v > base_hr]
+        op_opts = [base_oldpeak] + (
+            sorted({round(max(0.0, base_oldpeak - 1.0), 1), 0.0}, reverse=True) if base_oldpeak > 0 else []
+        )
+        fbs_opts = [base_fbs] + ([0] if base_fbs == 1 else [])
+
+        candidates = []
+        for chol in chol_opts:
+            for bp in bp_opts:
+                for hr in hr_opts:
+                    for op in op_opts:
+                        for fbs in fbs_opts:
+                            dist = (
+                                abs(chol - base_chol) / 50.0
+                                + abs(bp - base_bp) / 20.0
+                                + abs(hr - base_hr) / 20.0
+                                + abs(op - base_oldpeak) / 1.0
+                                + abs(fbs - base_fbs) * 0.75
+                            )
+                            if dist > 0:
+                                ov = {
+                                    "Cholesterol": chol,
+                                    "RestingBP": bp,
+                                    "MaxHR": hr,
+                                    "Oldpeak": op,
+                                    "FastingBS": fbs,
+                                }
+                                candidates.append((dist, {**baseline_record, **ov}, ov))
+        candidates.sort(key=lambda item: item[0])
+
+        if not candidates:
+            return {
+                "already_lowest_tier": False,
+                "overrides": {
+                    "Cholesterol": raw_chol,
+                    "RestingBP": base_bp,
+                    "MaxHR": base_hr,
+                    "Oldpeak": base_oldpeak,
+                    "FastingBS": base_fbs,
+                },
+                "simulated_probability": round(base_prob, 4),
+                "simulated_tier": base_tier,
+            }
+
+        # Single batched TensorFlow forward pass across all sorted candidates
+        cand_records = [c[1] for c in candidates]
+        x_batch = self._prepare_batch_features(cand_records)
+        probs = self._predict_prob(tf.convert_to_tensor(x_batch, dtype=tf.float32)).numpy().flatten()
+
         best = None
-        for chol in [220, 200, 180, 160]:
-            for bp in [130, 120, 110]:
-                for hr in [int(baseline_record["MaxHR"]), 155, 170]:
-                    cand = {**baseline_record, "Cholesterol": chol, "RestingBP": bp, "MaxHR": hr}
-                    x_np = self._prepare_features(cand)
-                    p = float(self._predict_prob(tf.convert_to_tensor(x_np, dtype=tf.float32)).numpy()[0][0])
-                    tier = classify_risk_tier(p)
-                    if tier == "Low" or (best is None or p < best["simulated_probability"]):
-                        best = {
-                            "overrides": {"Cholesterol": chol, "RestingBP": bp, "MaxHR": hr},
-                            "simulated_probability": round(p, 4),
-                            "simulated_tier": tier,
-                        }
-                    if tier == "Low":
-                        return best
+        for (_, _, ov), prob_raw in zip(candidates, probs):
+            p = float(prob_raw)
+            tier = classify_risk_tier(p)
+            result = {
+                "already_lowest_tier": False,
+                "overrides": ov,
+                "simulated_probability": round(p, 4),
+                "simulated_tier": tier,
+            }
+            if best is None or p < best["simulated_probability"]:
+                best = result
+            if (base_tier == "High" and tier in {"Moderate", "Low"}) or (base_tier == "Moderate" and tier == "Low"):
+                return result
         return best
+
+    @staticmethod
+    def compute_longitudinal_diff(current: Dict[str, Any], previous: Dict[str, Any]) -> Dict[str, Any]:
+        """Separate true physiological deltas from missing-data (Cholesterol=0) artifacts."""
+        physiological = []
+        artifacts = []
+
+        bp_diff = int(current["RestingBP"]) - int(previous["RestingBP"])
+        if bp_diff != 0:
+            physiological.append(f"RestingBP {'+' if bp_diff > 0 else ''}{bp_diff} mmHg")
+
+        hr_diff = int(current["MaxHR"]) - int(previous["MaxHR"])
+        if hr_diff != 0:
+            physiological.append(f"MaxHR {'+' if hr_diff > 0 else ''}{hr_diff} bpm")
+
+        op_diff = round(float(current["Oldpeak"]) - float(previous["Oldpeak"]), 2)
+        if op_diff != 0:
+            physiological.append(f"Oldpeak {'+' if op_diff > 0 else ''}{op_diff}")
+
+        cur_chol = int(current["Cholesterol"])
+        prev_chol = int(previous["Cholesterol"])
+        if cur_chol == 0 and prev_chol > 0:
+            artifacts.append(f"Cholesterol entered as 0 (imputed) vs {prev_chol} mg/dL previously")
+        elif cur_chol > 0 and prev_chol == 0:
+            artifacts.append(f"Cholesterol recorded ({cur_chol} mg/dL) vs imputed (0) previously")
+        elif cur_chol != prev_chol:
+            c_diff = cur_chol - prev_chol
+            physiological.append(f"Cholesterol {'+' if c_diff > 0 else ''}{c_diff} mg/dL")
+
+        return {"physiological": physiological, "missing_artifacts": artifacts}
 
     @staticmethod
     def generate_clinical_summary(prob: float, tier: str, attributions: List[Dict[str, Any]]) -> str:

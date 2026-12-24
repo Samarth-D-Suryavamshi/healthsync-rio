@@ -71,11 +71,13 @@ classDiagram
     +temperature: float
     +feature_names: List~str~
     +load_artifacts()
+    +_prepare_batch_features(records)
     +predict_and_explain(record, steps)
     +simulate_counterfactual(baseline, overrides)
     +find_minimum_counterfactual(baseline)
     +compute_ood_flags(record)
     +compute_sensitivity_band(record, base_prob)
+    +compute_longitudinal_diff(current, previous)
   }
   class DBAssessment {
     +int id
@@ -191,3 +193,14 @@ erDiagram
     datetime created_at
   }
 ```
+
+## 6. REST API v1 Contract Summary
+- `POST /api/v1/auth/login`, `GET /api/v1/auth/me`
+- `GET /api/v1/health`
+- `POST /api/v1/assessments/predict`, `GET /api/v1/assessments`, `GET /api/v1/assessments/{id}`
+- `PATCH /api/v1/assessments/{id}/notes`, `POST /api/v1/assessments/{id}/override`
+- `POST /api/v1/assessments/counterfactual`, `POST /api/v1/assessments/counterfactual/minimum`, `POST /api/v1/assessments/{id}/counterfactuals`
+- `GET /api/v1/assessments/{id}/pdf`, `GET /api/v1/assessments/{id}/fhir`
+- `POST /api/v1/batches/preview`, `POST /api/v1/batches/{batch_id}/run`
+- `GET /api/v1/analytics/summary`, `GET /api/v1/notifications`, `POST /api/v1/notifications/{id}/read`, `GET /api/v1/audit-logs`
+- `GET /api/v1/export/csv`, `GET /api/v1/export/snapshot`, `POST /api/v1/database/reset`
