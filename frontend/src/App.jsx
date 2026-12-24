@@ -64,6 +64,8 @@ export default function App() {
   const [batchPreview, setBatchPreview] = useState(null);
   const [filterRef, setFilterRef] = useState('');
   const [filterTier, setFilterTier] = useState('');
+  const [notesText, setNotesText] = useState('');
+  const [followUpActions, setFollowUpActions] = useState([]);
 
   const pushToast = (msg) => {
     const id = Date.now();
@@ -179,6 +181,8 @@ export default function App() {
       });
       setCfOverrides({ Cholesterol: detail.cholesterol, RestingBP: detail.resting_bp, MaxHR: detail.max_hr });
       setCfResult(null);
+      setNotesText(detail.clinician_notes || '');
+      setFollowUpActions(detail.follow_up_actions || []);
       setScreen('results');
     } catch (err) {
       pushToast(err.message);
@@ -361,13 +365,42 @@ export default function App() {
                 </div>
               </div>
 
-              <div className="card">
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-                  <h3 style={{ margin: 0, fontSize: 16 }}>Recent Assessments</h3>
-                  <button className="btn btn-outlined" onClick={() => setScreen('history')}>
-                    View All
-                  </button>
+              <div className="grid-2" style={{ marginBottom: 20 }}>
+                <div className="card">
+                  <h3 style={{ marginTop: 0, fontSize: 16 }}>Risk Tier Distribution</h3>
+                  {(() => {
+                    const low = summary?.low_risk_count ?? 0;
+                    const mod = summary?.moderate_risk_count ?? 0;
+                    const high = summary?.high_risk_count ?? 0;
+                    const total = Math.max(1, low + mod + high);
+                    const c = 2 * Math.PI * 42;
+                    const lowLen = (low / total) * c;
+                    const modLen = (mod / total) * c;
+                    const highLen = (high / total) * c;
+                    return (
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 24 }}>
+                        <svg width="110" height="110" viewBox="0 0 110 110">
+                          <circle cx="55" cy="55" r="42" fill="none" stroke="#F1F3F4" strokeWidth="14" />
+                          <circle cx="55" cy="55" r="42" fill="none" stroke="var(--md-low)" strokeWidth="14" strokeDasharray={`${lowLen} ${c}`} transform="rotate(-90 55 55)" />
+                          <circle cx="55" cy="55" r="42" fill="none" stroke="var(--md-moderate)" strokeWidth="14" strokeDasharray={`${modLen} ${c}`} strokeDashoffset={-lowLen} transform="rotate(-90 55 55)" />
+                          <circle cx="55" cy="55" r="42" fill="none" stroke="var(--md-high)" strokeWidth="14" strokeDasharray={`${highLen} ${c}`} strokeDashoffset={-(lowLen + modLen)} transform="rotate(-90 55 55)" />
+                        </svg>
+                        <div style={{ fontSize: 13, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                          <div><span className="badge badge-low">Low</span> {low}</div>
+                          <div><span className="badge badge-moderate">Moderate</span> {mod}</div>
+                          <div><span className="badge badge-high">High</span> {high}</div>
+                        </div>
+                      </div>
+                    );
+                  })()}
                 </div>
+                <div className="card">
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+                    <h3 style={{ margin: 0, fontSize: 16 }}>Recent Assessments</h3>
+                    <button className="btn btn-outlined" onClick={() => setScreen('history')}>
+                      View All
+                    </button>
+                  </div>
                 <table>
                   <thead>
                     <tr>
@@ -400,6 +433,7 @@ export default function App() {
                     ))}
                   </tbody>
                 </table>
+                </div>
               </div>
             </>
           )}
@@ -501,17 +535,42 @@ export default function App() {
                 </form>
               ) : (
                 <div>
-                  <input
-                    type="file"
-                    accept=".csv,.xlsx"
-                    onChange={(e) => e.target.files?.[0] && handleBatchUpload(e.target.files[0])}
-                  />
+                  <div style={{ display: 'flex', gap: 12, alignItems: 'center', marginBottom: 16 }}>
+                    <input
+                      type="file"
+                      accept=".csv,.xlsx"
+                      onChange={(e) => e.target.files?.[0] && handleBatchUpload(e.target.files[0])}
+                    />
+                    <button
+                      type="button"
+                      className="btn btn-outlined"
+                      onClick={() => {
+                        const csv = 'patient_ref,Age,Sex,ChestPainType,RestingBP,Cholesterol,FastingBS,RestingECG,MaxHR,ExerciseAngina,Oldpeak,ST_Slope\nHS-SAMPLE-01,54,M,ASY,138,246,0,Normal,142,Y,1.4,Flat\n';
+                        const blob = new Blob([csv], { type: 'text/csv' });
+                        const url = URL.createObjectURL(blob);
+                        const a = document.createElement('a');
+                        a.href = url;
+                        a.download = 'healthsync_batch_template.csv';
+                        a.click();
+                        URL.revokeObjectURL(url);
+                      }}
+                    >
+                      <Download size={15} /> Sample CSV Template
+                    </button>
+                  </div>
                   {batchPreview && (
                     <div style={{ marginTop: 16 }}>
                       <div style={{ fontSize: 14, marginBottom: 10 }}>
                         File: <b>{batchPreview.filename}</b> — Valid: {batchPreview.valid_records} /{' '}
                         {batchPreview.total_records}
                       </div>
+                      {batchPreview.errors?.length > 0 && (
+                        <div style={{ marginBottom: 12, fontSize: 12, color: 'var(--md-high)' }}>
+                          {batchPreview.errors.map((err, i) => (
+                            <div key={i}>Row {err.row}: {err.error}</div>
+                          ))}
+                        </div>
+                      )}
                       <button className="btn btn-primary" onClick={handleRunBatch}>
                         Run Batch Analysis
                       </button>
@@ -535,12 +594,20 @@ export default function App() {
                     </div>
                     <RiskBadge tier={activeResult.risk_tier} />
                   </div>
-                  <button
-                    className="btn btn-outlined"
-                    onClick={() => api.downloadPdf(activeResult.id, activeResult.patient_ref)}
-                  >
-                    <Download size={16} /> Export PDF Report
-                  </button>
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    <button
+                      className="btn btn-outlined"
+                      onClick={() => api.downloadPdf(activeResult.id, activeResult.patient_ref)}
+                    >
+                      <Download size={16} /> Export PDF
+                    </button>
+                    <button
+                      className="btn btn-outlined"
+                      onClick={() => api.downloadFhir(activeResult.id, activeResult.patient_ref)}
+                    >
+                      FHIR R4
+                    </button>
+                  </div>
                 </div>
                 <p style={{ fontSize: 13, color: 'var(--md-text-secondary)', marginTop: 14 }}>
                   {activeResult.clinical_summary}
@@ -617,6 +684,44 @@ export default function App() {
                     <RiskBadge tier={cfResult.simulated_tier} />
                   </div>
                 )}
+
+                <hr style={{ border: 'none', borderTop: '1px solid var(--md-border-light)', margin: '20px 0' }} />
+                <h4 style={{ margin: '0 0 8px' }}>Clinician Follow-Up Notes &amp; Care Plan</h4>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 10 }}>
+                  {['Order Lipid Panel', 'Schedule Stress ECG', 'Lifestyle Counseling', 'Cardiology Referral'].map((act) => {
+                    const checked = followUpActions.includes(act);
+                    return (
+                      <label key={act} style={{ fontSize: 12, display: 'flex', alignItems: 'center', gap: 4, cursor: 'pointer' }}>
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() =>
+                            setFollowUpActions((prev) =>
+                              checked ? prev.filter((x) => x !== act) : [...prev, act]
+                            )
+                          }
+                        />
+                        {act}
+                      </label>
+                    );
+                  })}
+                </div>
+                <textarea
+                  rows={3}
+                  value={notesText}
+                  onChange={(e) => setNotesText(e.target.value)}
+                  placeholder="Enter clinical observations or follow-up plan..."
+                  style={{ width: '100%', padding: 10, borderRadius: 8, border: '1px solid var(--md-border)', fontFamily: 'inherit', fontSize: 13, marginBottom: 10 }}
+                />
+                <button
+                  className="btn btn-primary"
+                  onClick={async () => {
+                    await api.updateNotes(activeResult.id, notesText, followUpActions);
+                    pushToast('Clinician notes saved');
+                  }}
+                >
+                  Save Notes
+                </button>
               </div>
             </div>
           )}

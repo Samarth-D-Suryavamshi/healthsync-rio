@@ -55,6 +55,8 @@ class DBAssessment(Base):
     risk_tier = Column(String(32), nullable=False)
     data_completeness = Column(Float, nullable=False, default=100.0)
     clinical_summary = Column(Text, nullable=True)
+    clinician_notes = Column(Text, nullable=True)
+    follow_up_actions = Column(Text, nullable=True)
     input_source = Column(String(32), default="Manual")
     created_at = Column(DateTime(timezone=True), default=utcnow)
     batch_id = Column(Integer, ForeignKey("batch_jobs.id"), nullable=True)

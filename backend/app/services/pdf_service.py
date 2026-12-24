@@ -89,7 +89,12 @@ def generate_assessment_pdf(assessment: DBAssessment, attributions: List[DBAsses
         )
     )
     elements.append(attr_table)
-    elements.append(Spacer(1, 16))
+    elements.append(Spacer(1, 12))
+
+    if assessment.clinician_notes:
+        elements.append(Paragraph("<b>Clinician Follow-Up Notes</b>", styles["Heading3"]))
+        elements.append(Paragraph(assessment.clinician_notes, styles["Normal"]))
+        elements.append(Spacer(1, 10))
 
     elements.append(
         Paragraph(

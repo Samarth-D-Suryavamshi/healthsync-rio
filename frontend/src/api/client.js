@@ -97,4 +97,23 @@ export const api = {
     a.click();
     URL.revokeObjectURL(url);
   },
+  async updateNotes(id, clinician_notes, follow_up_actions) {
+    return (
+      await request(`/assessments/${id}/notes`, {
+        method: 'PATCH',
+        body: JSON.stringify({ clinician_notes, follow_up_actions }),
+      })
+    ).json();
+  },
+  async downloadFhir(id, patientRef) {
+    const res = await request(`/assessments/${id}/fhir`);
+    const data = await res.json();
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/fhir+json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `healthsync_${patientRef}_${id}_fhir.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  },
 };

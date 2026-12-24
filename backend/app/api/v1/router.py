@@ -20,6 +20,7 @@ from app.models.assessment import (
 )
 from app.schemas.assessment import (
     AssessmentInput,
+    AssessmentNotesUpdate,
     CounterfactualRequest,
     LoginRequest,
     TokenResponse,
@@ -243,6 +244,8 @@ def get_assessment(
             "risk_tier": r.risk_tier,
             "data_completeness": r.data_completeness,
             "clinical_summary": r.clinical_summary,
+            "clinician_notes": r.clinician_notes or "",
+            "follow_up_actions": json.loads(r.follow_up_actions or "[]"),
             "model_version": settings.APP_VERSION,
             "created_at": r.created_at.isoformat(),
             "attributions": [
@@ -277,6 +280,62 @@ def export_assessment_pdf(
         media_type="application/pdf",
         headers={"Content-Disposition": f"attachment; filename=healthsync_{r.patient_ref}_{r.id}.pdf"},
     )
+
+
+@router.patch("/assessments/{assessment_id}/notes")
+def update_assessment_notes(
+    assessment_id: int,
+    payload: AssessmentNotesUpdate,
+    db: Session = Depends(get_db),
+    _: str = Depends(get_current_user),
+):
+    r = db.query(DBAssessment).filter(DBAssessment.id == assessment_id).first()
+    if not r:
+        raise HTTPException(status_code=404, detail="Assessment not found")
+    r.clinician_notes = payload.clinician_notes
+    r.follow_up_actions = json.dumps(payload.follow_up_actions)
+    db.commit()
+    return {
+        "id": r.id,
+        "clinician_notes": r.clinician_notes,
+        "follow_up_actions": payload.follow_up_actions,
+    }
+
+
+@router.get("/assessments/{assessment_id}/fhir")
+def export_assessment_fhir(
+    assessment_id: int,
+    db: Session = Depends(get_db),
+    _: str = Depends(get_current_user),
+):
+    r = db.query(DBAssessment).filter(DBAssessment.id == assessment_id).first()
+    if not r:
+        raise HTTPException(status_code=404, detail="Assessment not found")
+    fhir_resource = {
+        "resourceType": "RiskAssessment",
+        "id": f"healthsync-{r.id}",
+        "status": "final",
+        "code": {
+            "coding": [
+                {
+                    "system": "http://snomed.info/sct",
+                    "code": "441829007",
+                    "display": "Cardiovascular disease risk assessment",
+                }
+            ]
+        },
+        "subject": {"identifier": {"system": "urn:healthsync:patient_ref", "value": r.patient_ref}},
+        "occurrenceDateTime": r.created_at.isoformat(),
+        "prediction": [
+            {
+                "outcome": {"text": "Cardiovascular Disease (CVD)"},
+                "probabilityDecimal": round(r.prediction_probability, 4),
+                "qualitativeRisk": {"text": f"{r.risk_tier} Risk"},
+            }
+        ],
+        "note": [{"text": r.clinician_notes or r.clinical_summary or ""}],
+    }
+    return sanitize_for_json(fhir_resource)
 
 
 @router.post("/batches/preview")

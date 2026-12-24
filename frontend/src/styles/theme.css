@@ -133,10 +133,27 @@ body {
 
 .card {
   background: var(--md-surface);
-  border: 1px solid var(--md-border);
-  border-radius: 8px;
-  padding: 20px;
-  box-shadow: 0 1px 2px rgba(60, 64, 67, 0.06);
+  border: 1px solid var(--md-border-light);
+  border-radius: 12px;
+  padding: 22px;
+  box-shadow: 0 1px 3px rgba(60, 64, 67, 0.08), 0 4px 12px rgba(60, 64, 67, 0.04);
+  transition: transform 0.22s cubic-bezier(0.2, 0, 0, 1), box-shadow 0.22s cubic-bezier(0.2, 0, 0, 1);
+  animation: fadeSlideIn 0.24s cubic-bezier(0.2, 0, 0, 1);
+}
+
+.card:hover {
+  box-shadow: 0 2px 6px rgba(60, 64, 67, 0.12), 0 8px 20px rgba(60, 64, 67, 0.06);
+}
+
+@keyframes fadeSlideIn {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
 .grid-4 {
@@ -156,12 +173,16 @@ body {
   align-items: center;
   gap: 8px;
   padding: 9px 16px;
-  border-radius: 6px;
+  border-radius: 8px;
   font-size: 14px;
   font-weight: 500;
   cursor: pointer;
   border: 1px solid transparent;
-  transition: background 0.15s, border-color 0.15s;
+  transition: background 0.18s cubic-bezier(0.2, 0, 0, 1), border-color 0.18s, transform 0.12s;
+}
+
+.btn:active {
+  transform: scale(0.98);
 }
 
 .btn-primary {

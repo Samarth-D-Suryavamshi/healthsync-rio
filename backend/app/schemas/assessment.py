@@ -50,6 +50,11 @@ class CounterfactualRequest(BaseModel):
     overrides: Dict[str, Any] = Field(default_factory=dict)
 
 
+class AssessmentNotesUpdate(BaseModel):
+    clinician_notes: str = Field(default="", max_length=2000)
+    follow_up_actions: List[str] = Field(default_factory=list)
+
+
 class AttributionItem(BaseModel):
     feature_name: str
     attribution_value: float
