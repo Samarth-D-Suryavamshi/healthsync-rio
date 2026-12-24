@@ -161,6 +161,54 @@ class MLEngine:
         }
 
     @staticmethod
+    def compute_ood_flags(record: Dict[str, Any]) -> List[str]:
+        flags = []
+        age = int(record.get("Age", 50))
+        bp = int(record.get("RestingBP", 120))
+        chol = int(record.get("Cholesterol", 200))
+        hr = int(record.get("MaxHR", 150))
+        if age < 28 or age > 77:
+            flags.append(f"Age {age} outside training cohort (28–77)")
+        if bp < 92 or bp > 200:
+            flags.append(f"RestingBP {bp} outside training cohort (92–200 mmHg)")
+        if chol > 400:
+            flags.append(f"Cholesterol {chol} > 400 mg/dL")
+        if hr < 60 or hr > 202:
+            flags.append(f"MaxHR {hr} outside training cohort (60–202 bpm)")
+        return flags
+
+    def compute_sensitivity_band(self, record: Dict[str, Any], base_prob: float) -> float:
+        deltas = []
+        for bp_d, chol_d in [(-5, -15), (5, 15)]:
+            perturbed = dict(record)
+            perturbed["RestingBP"] = max(50, min(250, int(record["RestingBP"]) + bp_d))
+            if int(record["Cholesterol"]) > 0:
+                perturbed["Cholesterol"] = max(50, min(600, int(record["Cholesterol"]) + chol_d))
+            x_np = self._prepare_features(perturbed)
+            p = float(self._predict_prob(tf.convert_to_tensor(x_np, dtype=tf.float32)).numpy()[0][0])
+            deltas.append(abs(p - base_prob))
+        return round(max(deltas) if deltas else 0.0, 4)
+
+    def find_minimum_counterfactual(self, baseline_record: Dict[str, Any]) -> Dict[str, Any]:
+        best = None
+        for chol in [220, 200, 180, 160]:
+            for bp in [130, 120, 110]:
+                for hr in [int(baseline_record["MaxHR"]), 155, 170]:
+                    cand = {**baseline_record, "Cholesterol": chol, "RestingBP": bp, "MaxHR": hr}
+                    x_np = self._prepare_features(cand)
+                    p = float(self._predict_prob(tf.convert_to_tensor(x_np, dtype=tf.float32)).numpy()[0][0])
+                    tier = classify_risk_tier(p)
+                    if tier == "Low" or (best is None or p < best["simulated_probability"]):
+                        best = {
+                            "overrides": {"Cholesterol": chol, "RestingBP": bp, "MaxHR": hr},
+                            "simulated_probability": round(p, 4),
+                            "simulated_tier": tier,
+                        }
+                    if tier == "Low":
+                        return best
+        return best
+
+    @staticmethod
     def generate_clinical_summary(prob: float, tier: str, attributions: List[Dict[str, Any]]) -> str:
         pct = round(prob * 100.0, 1)
         top_pos = [a for a in attributions if a["attribution_value"] > 0][:2]

@@ -55,6 +55,16 @@ class AssessmentNotesUpdate(BaseModel):
     follow_up_actions: List[str] = Field(default_factory=list)
 
 
+class OverrideRequest(BaseModel):
+    reason_code: Literal[
+        "Borderline labs",
+        "Patient history overrides",
+        "Known measurement error",
+        "Other",
+    ]
+    note: str = Field(default="", max_length=1000)
+
+
 class AttributionItem(BaseModel):
     feature_name: str
     attribution_value: float

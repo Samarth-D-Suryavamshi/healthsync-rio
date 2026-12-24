@@ -6,14 +6,20 @@ from fastapi.staticfiles import StaticFiles
 
 from app.api.v1.router import router as api_v1_router
 from app.core.config import settings
-from app.core.database import Base, engine
+from app.core.database import Base, SessionLocal, engine
 from app.services.ml_engine import ml_engine
+from app.services.seed import seed_initial_data
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     Base.metadata.create_all(bind=engine)
     ml_engine.load_artifacts()
+    db = SessionLocal()
+    try:
+        seed_initial_data(db)
+    finally:
+        db.close()
     yield
 
 

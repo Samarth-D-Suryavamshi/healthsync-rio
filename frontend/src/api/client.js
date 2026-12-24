@@ -116,4 +116,30 @@ export const api = {
     a.click();
     URL.revokeObjectURL(url);
   },
+  async minimumCounterfactual(baseline) {
+    return (
+      await request('/assessments/counterfactual/minimum', {
+        method: 'POST',
+        body: JSON.stringify(baseline),
+      })
+    ).json();
+  },
+  async flagOverride(id, reason_code, note) {
+    return (
+      await request(`/assessments/${id}/override`, {
+        method: 'POST',
+        body: JSON.stringify({ reason_code, note }),
+      })
+    ).json();
+  },
+  async downloadSnapshot() {
+    const res = await request('/export/snapshot');
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'healthsync_snapshot_bundle.zip';
+    a.click();
+    URL.revokeObjectURL(url);
+  },
 };

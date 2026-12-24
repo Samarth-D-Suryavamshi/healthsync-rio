@@ -104,3 +104,23 @@ class DBNotification(Base):
     is_read = Column(Boolean, default=False)
     assessment_id = Column(Integer, nullable=True)
     created_at = Column(DateTime(timezone=True), default=utcnow)
+
+
+class DBAssessmentOverride(Base):
+    __tablename__ = "assessment_overrides"
+
+    id = Column(Integer, primary_key=True, index=True)
+    assessment_id = Column(Integer, ForeignKey("assessments.id"), nullable=False)
+    reason_code = Column(String(64), nullable=False)
+    note = Column(Text, nullable=True)
+    created_at = Column(DateTime(timezone=True), default=utcnow)
+
+
+class DBAuditLog(Base):
+    __tablename__ = "audit_logs"
+
+    id = Column(Integer, primary_key=True, index=True)
+    action = Column(String(64), nullable=False)
+    target_ref = Column(String(64), nullable=True)
+    details = Column(Text, nullable=True)
+    created_at = Column(DateTime(timezone=True), default=utcnow)

@@ -1,7 +1,9 @@
 import csv
 import io
 import json
+from pathlib import Path
 from typing import List, Optional
+import zipfile
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
 from fastapi.responses import StreamingResponse
 import pandas as pd
@@ -15,6 +17,8 @@ from app.core.security import create_access_token, get_current_user, verify_cred
 from app.models.assessment import (
     DBAssessment,
     DBAssessmentAttribution,
+    DBAssessmentOverride,
+    DBAuditLog,
     DBBatchJob,
     DBNotification,
 )
@@ -23,6 +27,7 @@ from app.schemas.assessment import (
     AssessmentNotesUpdate,
     CounterfactualRequest,
     LoginRequest,
+    OverrideRequest,
     TokenResponse,
 )
 from app.services.ml_engine import (
@@ -146,6 +151,8 @@ def _persist_assessment(
             "id": db_assessment.id,
             "patient_ref": db_assessment.patient_ref,
             "prediction_probability": round(prob, 4),
+            "sensitivity_band": ml_engine.compute_sensitivity_band(record_dict, prob),
+            "ood_flags": ml_engine.compute_ood_flags(record_dict),
             "risk_tier": tier,
             "data_completeness": completeness,
             "clinical_summary": summary,
@@ -175,6 +182,82 @@ def counterfactual_simulation(
 ):
     result = ml_engine.simulate_counterfactual(payload.baseline.model_dump(), payload.overrides)
     return sanitize_for_json(result)
+
+
+@router.post("/assessments/counterfactual/minimum")
+def minimum_counterfactual(
+    payload: AssessmentInput,
+    _: str = Depends(get_current_user),
+):
+    return sanitize_for_json(ml_engine.find_minimum_counterfactual(payload.model_dump()))
+
+
+@router.post("/assessments/{assessment_id}/override")
+def flag_disagree_override(
+    assessment_id: int,
+    payload: OverrideRequest,
+    db: Session = Depends(get_db),
+    _: str = Depends(get_current_user),
+):
+    r = db.query(DBAssessment).filter(DBAssessment.id == assessment_id).first()
+    if not r:
+        raise HTTPException(status_code=404, detail="Assessment not found")
+    ov = DBAssessmentOverride(
+        assessment_id=r.id,
+        reason_code=payload.reason_code,
+        note=payload.note,
+    )
+    db.add(ov)
+    db.add(DBAuditLog(action="OVERRIDE_FLAGGED", target_ref=r.patient_ref, details=f"{payload.reason_code}: {payload.note}"))
+    db.commit()
+    return {"status": "recorded", "reason_code": payload.reason_code}
+
+
+@router.get("/audit-logs")
+def list_audit_logs(
+    db: Session = Depends(get_db),
+    _: str = Depends(get_current_user),
+):
+    rows = db.query(DBAuditLog).order_by(desc(DBAuditLog.created_at)).limit(50).all()
+    return [
+        {
+            "id": x.id,
+            "action": x.action,
+            "target_ref": x.target_ref,
+            "details": x.details,
+            "created_at": x.created_at.isoformat(),
+        }
+        for x in rows
+    ]
+
+
+@router.get("/export/snapshot")
+def export_snapshot_zip(
+    db: Session = Depends(get_db),
+    _: str = Depends(get_current_user),
+):
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        artifacts_dir = Path(settings.ARTIFACTS_DIR)
+        for fname in ["training_metrics.json", "calibration_temp.json", "feature_names.json"]:
+            p = artifacts_dir / fname
+            if p.exists():
+                zf.write(p, arcname=f"model_card/{fname}")
+
+        rows = db.query(DBAssessment).order_by(desc(DBAssessment.created_at)).all()
+        csv_buf = io.StringIO()
+        writer = csv.writer(csv_buf)
+        writer.writerow(["id", "patient_ref", "age", "sex", "resting_bp", "cholesterol", "max_hr", "oldpeak", "risk_probability", "risk_tier", "created_at"])
+        for r in rows:
+            writer.writerow([r.id, r.patient_ref, r.age, r.sex, r.resting_bp, r.cholesterol, r.max_hr, r.oldpeak, round(r.prediction_probability, 4), r.risk_tier, r.created_at.isoformat()])
+        zf.writestr("assessments_export.csv", csv_buf.getvalue())
+
+    buf.seek(0)
+    return StreamingResponse(
+        buf,
+        media_type="application/zip",
+        headers={"Content-Disposition": "attachment; filename=healthsync_snapshot_bundle.zip"},
+    )
 
 
 @router.get("/assessments")

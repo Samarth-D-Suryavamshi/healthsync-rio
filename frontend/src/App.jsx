@@ -66,6 +66,9 @@ export default function App() {
   const [filterTier, setFilterTier] = useState('');
   const [notesText, setNotesText] = useState('');
   const [followUpActions, setFollowUpActions] = useState([]);
+  const [showOverride, setShowOverride] = useState(false);
+  const [overrideReason, setOverrideReason] = useState('Borderline labs');
+  const [overrideNote, setOverrideNote] = useState('');
 
   const pushToast = (msg) => {
     const id = Date.now();
@@ -92,6 +95,20 @@ export default function App() {
 
   useEffect(() => {
     if (authed) loadWorkspace();
+  }, [authed]);
+
+  useEffect(() => {
+    const onKey = (e) => {
+      if (!authed) return;
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setScreen((prev) => (prev === 'dashboard' ? 'history' : 'dashboard'));
+      } else if (e.key.toLowerCase() === 'n' && !['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) {
+        setScreen('assess');
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
   }, [authed]);
 
   const handleLogin = async (e) => {
@@ -263,6 +280,9 @@ export default function App() {
             {screen === 'settings' && 'Model Information & Data Export'}
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 12, position: 'relative' }}>
+            <span className="badge" style={{ background: '#F1F3F4', color: 'var(--md-text-secondary)' }}>
+              0 External Calls • Local Postgres
+            </span>
             <span className={`badge ${health?.model_loaded ? 'badge-low' : 'badge-high'}`}>
               <Activity size={13} /> {health?.model_loaded ? 'DL Model Ready' : 'Model Offline'}
             </span>
@@ -591,15 +611,39 @@ export default function App() {
                     </div>
                     <div className="tabular-nums" style={{ fontSize: 36, fontWeight: 700, margin: '6px 0' }}>
                       {(activeResult.prediction_probability * 100).toFixed(1)}%
+                      {activeResult.sensitivity_band != null && (
+                        <span style={{ fontSize: 14, fontWeight: 500, color: 'var(--md-text-secondary)', marginLeft: 8 }}>
+                          ± {(activeResult.sensitivity_band * 100).toFixed(1)}%
+                        </span>
+                      )}
                     </div>
-                    <RiskBadge tier={activeResult.risk_tier} />
+                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                      <RiskBadge tier={activeResult.risk_tier} />
+                      {activeResult.ood_flags?.length > 0 && (
+                        <span className="badge badge-moderate">Outside Training Distribution</span>
+                      )}
+                    </div>
                   </div>
-                  <div style={{ display: 'flex', gap: 8 }}>
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                     <button
                       className="btn btn-outlined"
                       onClick={() => api.downloadPdf(activeResult.id, activeResult.patient_ref)}
                     >
                       <Download size={16} /> Export PDF
+                    </button>
+                    <button
+                      className="btn btn-outlined"
+                      onClick={() => {
+                        const top2 = (activeResult.attributions || []).slice(0, 2).map((a) => a.feature_name).join(', ');
+                        const brief = `HealthSync Brief | ${activeResult.patient_ref} | ${activeResult.risk_tier} Risk (${(activeResult.prediction_probability * 100).toFixed(1)}%)\nTop Drivers: ${top2}\nModel: ${activeResult.model_version} | Completeness: ${activeResult.data_completeness}%`;
+                        navigator.clipboard?.writeText(brief);
+                        pushToast('Clinical note copied');
+                      }}
+                    >
+                      Copy Note
+                    </button>
+                    <button className="btn btn-outlined" onClick={() => setShowOverride(!showOverride)}>
+                      Flag / Disagree
                     </button>
                     <button
                       className="btn btn-outlined"
@@ -612,6 +656,34 @@ export default function App() {
                 <p style={{ fontSize: 13, color: 'var(--md-text-secondary)', marginTop: 14 }}>
                   {activeResult.clinical_summary}
                 </p>
+                {showOverride && (
+                  <div style={{ padding: 12, background: 'var(--md-moderate-tint)', borderRadius: 8, marginBottom: 12 }}>
+                    <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 6 }}>Record Clinician Override / Disagreement</div>
+                    <select value={overrideReason} onChange={(e) => setOverrideReason(e.target.value)} style={{ width: '100%', padding: 6, marginBottom: 6 }}>
+                      <option value="Borderline labs">Borderline labs</option>
+                      <option value="Patient history overrides">Patient history overrides</option>
+                      <option value="Known measurement error">Known measurement error</option>
+                      <option value="Other">Other</option>
+                    </select>
+                    <input
+                      placeholder="Optional clinical rationale..."
+                      value={overrideNote}
+                      onChange={(e) => setOverrideNote(e.target.value)}
+                      style={{ width: '100%', padding: 6, marginBottom: 8 }}
+                    />
+                    <button
+                      className="btn btn-primary"
+                      onClick={async () => {
+                        await api.flagOverride(activeResult.id, overrideReason, overrideNote);
+                        setShowOverride(false);
+                        setOverrideNote('');
+                        pushToast('Override logged to audit trail');
+                      }}
+                    >
+                      Submit Override
+                    </button>
+                  </div>
+                )}
                 <div style={{ fontSize: 12, color: 'var(--md-text-secondary)' }}>
                   Data Completeness: <b className="tabular-nums">{activeResult.data_completeness}%</b>
                 </div>
@@ -641,10 +713,28 @@ export default function App() {
               </div>
 
               <div className="card">
-                <h3 style={{ marginTop: 0, fontSize: 16 }}>Interactive "What-If" Counterfactual Simulation</h3>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <h3 style={{ marginTop: 0, fontSize: 16 }}>Interactive "What-If" Counterfactual Simulation</h3>
+                  <span style={{ fontSize: 11, color: 'var(--md-text-secondary)' }}>Age &amp; Sex Locked</span>
+                </div>
                 <p style={{ fontSize: 12, color: 'var(--md-text-secondary)' }}>
-                  Adjust modifiable clinical parameters to simulate risk tier changes in real time.
+                  Adjust modifiable clinical parameters or compute the minimum change needed to drop risk tier.
                 </p>
+                <button
+                  className="btn btn-outlined"
+                  style={{ marginBottom: 14 }}
+                  onClick={async () => {
+                    if (!activeBaseline) return;
+                    const best = await api.minimumCounterfactual(activeBaseline);
+                    if (best) {
+                      setCfOverrides(best.overrides);
+                      setCfResult(best);
+                      pushToast('Minimum counterfactual computed');
+                    }
+                  }}
+                >
+                  Find Minimum Change to Drop Tier
+                </button>
                 <div className="form-group" style={{ marginBottom: 14 }}>
                   <label>Cholesterol: {cfOverrides.Cholesterol} mg/dL</label>
                   <input
@@ -796,9 +886,14 @@ export default function App() {
                 <b>{((health?.training_metrics?.mean_cv_accuracy ?? 0) * 100).toFixed(2)}%</b> (n=
                 {health?.training_metrics?.dataset_size ?? 918})
               </p>
-              <button className="btn btn-primary" onClick={() => api.downloadCsv()}>
-                <Download size={16} /> Download Full CSV Backup
-              </button>
+              <div style={{ display: 'flex', gap: 10 }}>
+                <button className="btn btn-primary" onClick={() => api.downloadCsv()}>
+                  <Download size={16} /> Download Full CSV Backup
+                </button>
+                <button className="btn btn-outlined" onClick={() => api.downloadSnapshot()}>
+                  <Download size={16} /> Download Snapshot (.zip)
+                </button>
+              </div>
             </div>
           )}
         </main>

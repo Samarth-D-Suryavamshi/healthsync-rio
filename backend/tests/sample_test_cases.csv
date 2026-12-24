@@ -1,0 +1,8 @@
+patient_ref,Age,Sex,ChestPainType,RestingBP,Cholesterol,FastingBS,RestingECG,MaxHR,ExerciseAngina,Oldpeak,ST_Slope
+HS-LOW-001,34,F,ATA,112,185,0,Normal,176,N,0.0,Up
+HS-LOW-002,42,M,NAP,118,198,0,Normal,168,N,0.2,Up
+HS-MOD-003,52,M,NAP,134,238,0,ST,145,N,1.1,Flat
+HS-MOD-004,57,F,TA,142,255,1,LVH,136,N,1.5,Flat
+HS-HIGH-005,63,M,ASY,160,310,1,LVH,112,Y,2.8,Down
+HS-HIGH-006,68,M,ASY,172,290,1,ST,104,Y,3.4,Flat
+HS-EDGE-CHOL0,55,M,ASY,140,0,0,Normal,140,Y,1.2,Flat
