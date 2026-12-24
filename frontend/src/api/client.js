@@ -1,0 +1,100 @@
+const API_BASE = '/api/v1';
+
+export function getToken() {
+  return localStorage.getItem('healthsync_token');
+}
+
+export function setToken(token) {
+  if (token) localStorage.setItem('healthsync_token', token);
+  else localStorage.removeItem('healthsync_token');
+}
+
+async function request(path, options = {}) {
+  const token = getToken();
+  const headers = { ...(options.headers || {}) };
+  if (token) headers['Authorization'] = `Bearer ${token}`;
+  if (!(options.body instanceof FormData) && !headers['Content-Type']) {
+    headers['Content-Type'] = 'application/json';
+  }
+  const res = await fetch(`${API_BASE}${path}`, { ...options, headers });
+  if (res.status === 401) {
+    setToken(null);
+    throw new Error('SESSION_EXPIRED');
+  }
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || `Request failed (${res.status})`);
+  }
+  return res;
+}
+
+export const api = {
+  async login(username, password) {
+    const res = await request('/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ username, password }),
+    });
+    const data = await res.json();
+    setToken(data.access_token);
+    return data;
+  },
+  async health() {
+    const res = await fetch(`${API_BASE}/health`);
+    return res.json();
+  },
+  async summary() {
+    return (await request('/analytics/summary')).json();
+  },
+  async listAssessments(params = {}) {
+    const qs = new URLSearchParams(params).toString();
+    return (await request(`/assessments${qs ? `?${qs}` : ''}`)).json();
+  },
+  async getAssessment(id) {
+    return (await request(`/assessments/${id}`)).json();
+  },
+  async predict(payload) {
+    return (await request('/assessments/predict', { method: 'POST', body: JSON.stringify(payload) })).json();
+  },
+  async counterfactual(baseline, overrides) {
+    return (
+      await request('/assessments/counterfactual', {
+        method: 'POST',
+        body: JSON.stringify({ baseline, overrides }),
+      })
+    ).json();
+  },
+  async previewBatch(file) {
+    const fd = new FormData();
+    fd.append('file', file);
+    return (await request('/batches/preview', { method: 'POST', body: fd })).json();
+  },
+  async runBatch(batchId) {
+    return (await request(`/batches/${batchId}/run`, { method: 'POST' })).json();
+  },
+  async notifications() {
+    return (await request('/notifications')).json();
+  },
+  async markRead(id) {
+    return (await request(`/notifications/${id}/read`, { method: 'POST' })).json();
+  },
+  async downloadPdf(id, patientRef) {
+    const res = await request(`/assessments/${id}/pdf`);
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `healthsync_${patientRef}_${id}.pdf`;
+    a.click();
+    URL.revokeObjectURL(url);
+  },
+  async downloadCsv() {
+    const res = await request('/export/csv');
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'healthsync_assessments_export.csv';
+    a.click();
+    URL.revokeObjectURL(url);
+  },
+};

@@ -1,0 +1,32 @@
+==================================================
+HEALTHSYNC SAAS MVP-1 - MODEL TRAINING REPORT
+==================================================
+Date Generated (UTC): 2024-03-24
+Target Directory: /content/drive/MyDrive/healthsync rio/healthsync_build_delivery
+
+DATASET ANALYSIS:
+- Combined Sources: UCI Heart Disease (#45) & Kaggle Heart Failure Prediction
+- Final Aligned Samples: 918 rows
+- Cleaned Features Dimensions: 21 dimensions (One-Hot Encoded)
+- Essential Missing Field Handling: Cholesterol Imputed (Median value: 237.0 mg/dL)
+
+DEEP LEARNING MODEL ARCHITECTURE:
+- Framework: Keras 3 / TensorFlow Backend
+- Classifier: ResMLP (Tabular Residual Multi-Layer Perceptron)
+- Dense Blocks: Multi-layer block structures with SiLU activation
+- Regularization: BatchNormalization and Dropout (rate=0.3)
+
+CROSS-VALIDATION PERFORMANCE:
+- Strategy: Stratified 5-Fold Cross-Validation
+- Mean Fold Accuracy: 84.10%
+- Fold 1: 88.59%
+- Fold 2: 82.07%
+- Fold 3: 80.98%
+- Fold 4: 85.25%
+- Fold 5: 83.61%
+
+MODEL CALIBRATION & INTERPRETABILITY:
+- Probability Calibration Method: Out-of-Fold Temperature Scaling
+- Optimized Temperature Coefficient (T): 1.0000
+- Local Interpretability Pipeline: Native Integrated Gradients (10 Steps, Linear Baseline)
+==================================================

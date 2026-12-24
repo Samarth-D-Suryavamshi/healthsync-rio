@@ -1,0 +1,446 @@
+import csv
+import io
+import json
+from typing import List, Optional
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
+from fastapi.responses import StreamingResponse
+import pandas as pd
+from pydantic import ValidationError
+from sqlalchemy import desc
+from sqlalchemy.orm import Session
+
+from app.core.config import settings
+from app.core.database import get_db
+from app.core.security import create_access_token, get_current_user, verify_credentials
+from app.models.assessment import (
+    DBAssessment,
+    DBAssessmentAttribution,
+    DBBatchJob,
+    DBNotification,
+)
+from app.schemas.assessment import (
+    AssessmentInput,
+    CounterfactualRequest,
+    LoginRequest,
+    TokenResponse,
+)
+from app.services.ml_engine import (
+    classify_risk_tier,
+    compute_bmi,
+    compute_data_completeness,
+    ml_engine,
+    sanitize_for_json,
+)
+from app.services.pdf_service import generate_assessment_pdf
+
+router = APIRouter()
+
+
+@router.post("/auth/login", response_model=TokenResponse)
+def login(payload: LoginRequest):
+    if not verify_credentials(payload.username, payload.password):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid clinician credentials",
+        )
+    token = create_access_token(payload.username)
+    return TokenResponse(access_token=token, username=payload.username)
+
+
+@router.get("/auth/me")
+def auth_me(current_user: str = Depends(get_current_user)):
+    return {"username": current_user, "role": "single_user_clinician"}
+
+
+@router.get("/health")
+def health_check():
+    return sanitize_for_json(
+        {
+            "status": "healthy" if ml_engine.loaded else "degraded",
+            "model_loaded": ml_engine.loaded,
+            "model_version": settings.APP_VERSION,
+            "temperature": ml_engine.temperature,
+            "features_count": len(ml_engine.feature_names),
+            "training_metrics": ml_engine.training_metrics,
+        }
+    )
+
+
+def _persist_assessment(
+    db: Session,
+    payload: AssessmentInput,
+    input_source: str = "Manual",
+    batch_id: Optional[int] = None,
+) -> dict:
+    record_dict = payload.model_dump()
+    prob, attributions = ml_engine.predict_and_explain(record_dict)
+    tier = classify_risk_tier(prob)
+    completeness = compute_data_completeness(record_dict)
+    summary = ml_engine.generate_clinical_summary(prob, tier, attributions)
+    bmi = compute_bmi(payload.Height_cm, payload.Weight_kg)
+
+    prev = (
+        db.query(DBAssessment)
+        .filter(DBAssessment.patient_ref == payload.patient_ref)
+        .order_by(desc(DBAssessment.created_at))
+        .first()
+    )
+    delta = round((prob - prev.prediction_probability) * 100.0, 2) if prev else None
+    prev_date = prev.created_at.strftime("%Y-%m-%d") if prev else None
+
+    db_assessment = DBAssessment(
+        patient_ref=payload.patient_ref,
+        age=payload.Age,
+        sex=payload.Sex,
+        chest_pain_type=payload.ChestPainType,
+        resting_bp=payload.RestingBP,
+        cholesterol=payload.Cholesterol,
+        fasting_bs=payload.FastingBS,
+        resting_ecg=payload.RestingECG,
+        max_hr=payload.MaxHR,
+        exercise_angina=payload.ExerciseAngina,
+        oldpeak=payload.Oldpeak,
+        st_slope=payload.ST_Slope,
+        cholesterol_missing=1 if payload.Cholesterol == 0 else 0,
+        height_cm=payload.Height_cm,
+        weight_kg=payload.Weight_kg,
+        bmi=bmi,
+        smoking_status=payload.SmokingStatus,
+        diabetes_status=payload.DiabetesStatus,
+        encounter_type=payload.EncounterType,
+        prediction_probability=prob,
+        risk_tier=tier,
+        data_completeness=completeness,
+        clinical_summary=summary,
+        input_source=input_source,
+        batch_id=batch_id,
+    )
+    db.add(db_assessment)
+    db.flush()
+
+    for attr in attributions:
+        db.add(
+            DBAssessmentAttribution(
+                assessment_id=db_assessment.id,
+                feature_name=attr["feature_name"],
+                attribution_value=attr["attribution_value"],
+            )
+        )
+
+    if tier == "High":
+        db.add(
+            DBNotification(
+                title=f"High-Risk Alert: {payload.patient_ref}",
+                message=f"Calibrated CVD risk {prob * 100:.1f}% exceeds 65% threshold.",
+                severity="high_risk",
+                assessment_id=db_assessment.id,
+            )
+        )
+
+    db.commit()
+    db.refresh(db_assessment)
+
+    return sanitize_for_json(
+        {
+            "id": db_assessment.id,
+            "patient_ref": db_assessment.patient_ref,
+            "prediction_probability": round(prob, 4),
+            "risk_tier": tier,
+            "data_completeness": completeness,
+            "clinical_summary": summary,
+            "longitudinal_delta": delta,
+            "previous_date": prev_date,
+            "bmi": bmi,
+            "model_version": settings.APP_VERSION,
+            "attributions": attributions,
+            "created_at": db_assessment.created_at.isoformat(),
+        }
+    )
+
+
+@router.post("/assessments/predict", status_code=status.HTTP_201_CREATED)
+def predict_assessment(
+    payload: AssessmentInput,
+    db: Session = Depends(get_db),
+    _: str = Depends(get_current_user),
+):
+    return _persist_assessment(db, payload, input_source="Manual")
+
+
+@router.post("/assessments/counterfactual")
+def counterfactual_simulation(
+    payload: CounterfactualRequest,
+    _: str = Depends(get_current_user),
+):
+    result = ml_engine.simulate_counterfactual(payload.baseline.model_dump(), payload.overrides)
+    return sanitize_for_json(result)
+
+
+@router.get("/assessments")
+def list_assessments(
+    patient_ref: Optional[str] = None,
+    risk_tier: Optional[str] = None,
+    limit: int = 100,
+    db: Session = Depends(get_db),
+    _: str = Depends(get_current_user),
+):
+    query = db.query(DBAssessment).order_by(desc(DBAssessment.created_at))
+    if patient_ref:
+        query = query.filter(DBAssessment.patient_ref.ilike(f"%{patient_ref}%"))
+    if risk_tier:
+        query = query.filter(DBAssessment.risk_tier == risk_tier)
+    rows = query.limit(limit).all()
+    return sanitize_for_json(
+        [
+            {
+                "id": r.id,
+                "patient_ref": r.patient_ref,
+                "age": r.age,
+                "sex": r.sex,
+                "prediction_probability": round(r.prediction_probability, 4),
+                "risk_tier": r.risk_tier,
+                "data_completeness": r.data_completeness,
+                "input_source": r.input_source,
+                "created_at": r.created_at.isoformat(),
+            }
+            for r in rows
+        ]
+    )
+
+
+@router.get("/assessments/{assessment_id}")
+def get_assessment(
+    assessment_id: int,
+    db: Session = Depends(get_db),
+    _: str = Depends(get_current_user),
+):
+    r = db.query(DBAssessment).filter(DBAssessment.id == assessment_id).first()
+    if not r:
+        raise HTTPException(status_code=404, detail="Assessment not found")
+    history = (
+        db.query(DBAssessment)
+        .filter(DBAssessment.patient_ref == r.patient_ref)
+        .order_by(DBAssessment.created_at)
+        .all()
+    )
+    return sanitize_for_json(
+        {
+            "id": r.id,
+            "patient_ref": r.patient_ref,
+            "age": r.age,
+            "sex": r.sex,
+            "chest_pain_type": r.chest_pain_type,
+            "resting_bp": r.resting_bp,
+            "cholesterol": r.cholesterol,
+            "fasting_bs": r.fasting_bs,
+            "resting_ecg": r.resting_ecg,
+            "max_hr": r.max_hr,
+            "exercise_angina": r.exercise_angina,
+            "oldpeak": r.oldpeak,
+            "st_slope": r.st_slope,
+            "bmi": r.bmi,
+            "prediction_probability": round(r.prediction_probability, 4),
+            "risk_tier": r.risk_tier,
+            "data_completeness": r.data_completeness,
+            "clinical_summary": r.clinical_summary,
+            "model_version": settings.APP_VERSION,
+            "created_at": r.created_at.isoformat(),
+            "attributions": [
+                {"feature_name": a.feature_name, "attribution_value": a.attribution_value}
+                for a in sorted(r.attributions, key=lambda x: abs(x.attribution_value), reverse=True)
+            ],
+            "longitudinal_history": [
+                {
+                    "id": h.id,
+                    "created_at": h.created_at.isoformat(),
+                    "prediction_probability": round(h.prediction_probability, 4),
+                    "risk_tier": h.risk_tier,
+                }
+                for h in history
+            ],
+        }
+    )
+
+
+@router.get("/assessments/{assessment_id}/pdf")
+def export_assessment_pdf(
+    assessment_id: int,
+    db: Session = Depends(get_db),
+    _: str = Depends(get_current_user),
+):
+    r = db.query(DBAssessment).filter(DBAssessment.id == assessment_id).first()
+    if not r:
+        raise HTTPException(status_code=404, detail="Assessment not found")
+    pdf_bytes = generate_assessment_pdf(r, r.attributions)
+    return StreamingResponse(
+        io.BytesIO(pdf_bytes),
+        media_type="application/pdf",
+        headers={"Content-Disposition": f"attachment; filename=healthsync_{r.patient_ref}_{r.id}.pdf"},
+    )
+
+
+@router.post("/batches/preview")
+async def preview_batch(
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+    _: str = Depends(get_current_user),
+):
+    content = await file.read()
+    filename = file.filename or "upload.csv"
+    try:
+        if filename.lower().endswith(".xlsx"):
+            df = pd.read_excel(io.BytesIO(content))
+        else:
+            df = pd.read_csv(io.BytesIO(content))
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Unable to parse file: {exc}")
+
+    valid_rows: List[dict] = []
+    errors: List[dict] = []
+    for idx, row in df.iterrows():
+        raw = {k: (None if pd.isna(v) else v) for k, v in row.to_dict().items()}
+        if "patient_ref" not in raw or not raw["patient_ref"]:
+            raw["patient_ref"] = f"BATCH-{idx + 1:03d}"
+        try:
+            validated = AssessmentInput(**raw)
+            valid_rows.append(validated.model_dump())
+        except ValidationError as ve:
+            errors.append({"row": int(idx) + 1, "error": ve.errors()[0]["msg"]})
+
+    batch = DBBatchJob(
+        filename=filename,
+        status="previewed",
+        total_records=len(df),
+        valid_records=len(valid_rows),
+        processed_records=0,
+        payload_json=json.dumps(valid_rows),
+    )
+    db.add(batch)
+    db.commit()
+    db.refresh(batch)
+
+    return sanitize_for_json(
+        {
+            "batch_id": batch.id,
+            "filename": filename,
+            "total_records": len(df),
+            "valid_records": len(valid_rows),
+            "invalid_records": len(errors),
+            "errors": errors[:20],
+            "preview": valid_rows[:5],
+        }
+    )
+
+
+@router.post("/batches/{batch_id}/run")
+def run_batch(
+    batch_id: int,
+    db: Session = Depends(get_db),
+    _: str = Depends(get_current_user),
+):
+    batch = db.query(DBBatchJob).filter(DBBatchJob.id == batch_id).first()
+    if not batch:
+        raise HTTPException(status_code=404, detail="Batch job not found")
+    rows = json.loads(batch.payload_json or "[]")
+    results = []
+    for row in rows:
+        res = _persist_assessment(db, AssessmentInput(**row), input_source="Batch", batch_id=batch.id)
+        results.append(res)
+
+    batch.status = "completed"
+    batch.processed_records = len(results)
+    db.add(
+        DBNotification(
+            title=f"Batch Completed: {batch.filename}",
+            message=f"Processed {len(results)} patient records successfully.",
+            severity="success",
+        )
+    )
+    db.commit()
+
+    return sanitize_for_json(
+        {"batch_id": batch.id, "status": batch.status, "processed_records": len(results), "results": results}
+    )
+
+
+@router.get("/analytics/summary")
+def analytics_summary(
+    db: Session = Depends(get_db),
+    _: str = Depends(get_current_user),
+):
+    rows = db.query(DBAssessment).all()
+    total = len(rows)
+    high = sum(1 for r in rows if r.risk_tier == "High")
+    moderate = sum(1 for r in rows if r.risk_tier == "Moderate")
+    low = sum(1 for r in rows if r.risk_tier == "Low")
+    avg_prob = round(sum(r.prediction_probability for r in rows) / total, 4) if total else 0.0
+    last_batch = db.query(DBBatchJob).order_by(desc(DBBatchJob.created_at)).first()
+    return sanitize_for_json(
+        {
+            "total_assessments": total,
+            "high_risk_count": high,
+            "moderate_risk_count": moderate,
+            "low_risk_count": low,
+            "average_risk_probability": avg_prob,
+            "last_batch_status": last_batch.status if last_batch else "None",
+        }
+    )
+
+
+@router.get("/notifications")
+def list_notifications(
+    db: Session = Depends(get_db),
+    _: str = Depends(get_current_user),
+):
+    rows = db.query(DBNotification).order_by(desc(DBNotification.created_at)).limit(30).all()
+    return sanitize_for_json(
+        [
+            {
+                "id": n.id,
+                "title": n.title,
+                "message": n.message,
+                "severity": n.severity,
+                "is_read": n.is_read,
+                "assessment_id": n.assessment_id,
+                "created_at": n.created_at.isoformat(),
+            }
+            for n in rows
+        ]
+    )
+
+
+@router.post("/notifications/{notification_id}/read")
+def mark_notification_read(
+    notification_id: int,
+    db: Session = Depends(get_db),
+    _: str = Depends(get_current_user),
+):
+    n = db.query(DBNotification).filter(DBNotification.id == notification_id).first()
+    if not n:
+        raise HTTPException(status_code=404, detail="Notification not found")
+    n.is_read = True
+    db.commit()
+    return {"status": "ok"}
+
+
+@router.get("/export/csv")
+def export_csv(
+    db: Session = Depends(get_db),
+    _: str = Depends(get_current_user),
+):
+    rows = db.query(DBAssessment).order_by(desc(DBAssessment.created_at)).all()
+    output = io.StringIO()
+    writer = csv.writer(output)
+    writer.writerow(
+        ["id", "patient_ref", "age", "sex", "resting_bp", "cholesterol", "max_hr", "oldpeak", "risk_probability", "risk_tier", "created_at"]
+    )
+    for r in rows:
+        writer.writerow(
+            [r.id, r.patient_ref, r.age, r.sex, r.resting_bp, r.cholesterol, r.max_hr, r.oldpeak, round(r.prediction_probability, 4), r.risk_tier, r.created_at.isoformat()]
+        )
+    output.seek(0)
+    return StreamingResponse(
+        io.BytesIO(output.getvalue().encode("utf-8")),
+        media_type="text/csv",
+        headers={"Content-Disposition": "attachment; filename=healthsync_assessments_export.csv"},
+    )
