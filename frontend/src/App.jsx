@@ -53,23 +53,69 @@ function RiskBadge({ tier }) {
 function LongitudinalSparkline({ history }) {
   if (!history || history.length < 2) return null;
   const pts = history.slice(-8);
-  const w = 220;
-  const h = 44;
-  const coords = pts.map((p, i) => {
-    const x = (i / Math.max(1, pts.length - 1)) * (w - 12) + 6;
-    const y = h - 6 - p.prediction_probability * (h - 12);
-    return `${x.toFixed(1)},${y.toFixed(1)}`;
-  });
+  const w = 380;
+  const h = 112;
+  const padL = 34;
+  const padR = 16;
+  const padT = 14;
+  const padB = 22;
+  const plotW = w - padL - padR;
+  const plotH = h - padT - padB;
+  const yFor = (prob) => padT + (1 - Math.max(0, Math.min(1, prob))) * plotH;
+
+  const points = pts.map((p, i) => ({
+    ...p,
+    x: padL + (i / Math.max(1, pts.length - 1)) * plotW,
+    y: yFor(p.prediction_probability),
+    pct: (p.prediction_probability * 100).toFixed(1),
+    label: p.created_at ? p.created_at.slice(5, 10) : `#${i + 1}`,
+  }));
+
+  const poly = points.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
+  const area = `${points[0].x.toFixed(1)},${(padT + plotH).toFixed(1)} ${poly} ${points[points.length - 1].x.toFixed(1)},${(padT + plotH).toFixed(1)}`;
+  const y65 = yFor(0.65);
+  const y20 = yFor(0.2);
+
   return (
-    <div style={{ marginTop: 10 }}>
-      <div style={{ fontSize: 11, color: 'var(--md-text-secondary)', marginBottom: 4 }}>
-        Longitudinal Risk Trajectory ({pts.length} visits)
+    <div style={{ marginTop: 12, padding: 12, borderRadius: 10, background: 'var(--md-canvas)', border: '1px solid var(--md-border-light)' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+        <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--md-text-primary)' }}>
+          Longitudinal Risk Trajectory ({pts.length} visits)
+        </span>
+        <span style={{ fontSize: 11, color: 'var(--md-text-secondary)' }}>
+          Bands: Low &lt;20% · Mod 20–65% · High &gt;65%
+        </span>
       </div>
-      <svg width={w} height={h} style={{ background: 'var(--md-canvas)', borderRadius: 6, border: '1px solid var(--md-border-light)' }}>
-        <polyline fill="none" stroke="var(--md-primary)" strokeWidth="2" points={coords.join(' ')} />
-        {pts.map((p, i) => {
-          const [cx, cy] = coords[i].split(',');
-          return <circle key={p.id || i} cx={cx} cy={cy} r="3" fill="var(--md-primary)" />;
+      <svg viewBox={`0 0 ${w} ${h}`} style={{ width: '100%', height: 'auto', display: 'block' }}>
+        {/* Semantic risk-tier background bands */}
+        <rect x={padL} y={padT} width={plotW} height={y65 - padT} fill="rgba(217, 48, 37, 0.06)" />
+        <rect x={padL} y={y65} width={plotW} height={y20 - y65} fill="rgba(249, 171, 0, 0.07)" />
+        <rect x={padL} y={y20} width={plotW} height={padT + plotH - y20} fill="rgba(30, 142, 62, 0.06)" />
+
+        {/* Threshold guide lines */}
+        <line x1={padL} y1={y65} x2={padL + plotW} y2={y65} stroke="rgba(217, 48, 37, 0.35)" strokeDasharray="3 3" />
+        <line x1={padL} y1={y20} x2={padL + plotW} y2={y20} stroke="rgba(30, 142, 62, 0.35)" strokeDasharray="3 3" />
+        <text x={4} y={y65 + 3} fontSize="9" fill="#D93025">65%</text>
+        <text x={4} y={y20 + 3} fontSize="9" fill="#1E8E3E">20%</text>
+
+        {/* Area + trajectory line */}
+        <polygon points={area} fill="rgba(26, 115, 232, 0.12)" />
+        <polyline fill="none" stroke="var(--md-primary)" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" points={poly} />
+
+        {/* Visit nodes + labels */}
+        {points.map((p, i) => {
+          const fill = p.prediction_probability > 0.65 ? '#D93025' : p.prediction_probability >= 0.2 ? '#B06000' : '#1E8E3E';
+          return (
+            <g key={p.id || i}>
+              <circle cx={p.x} cy={p.y} r="4.2" fill="#FFFFFF" stroke={fill} strokeWidth="2" />
+              <text x={p.x} y={Math.max(10, p.y - 7)} textAnchor="middle" fontSize="9.5" fontWeight="600" fill="#202124">
+                {p.pct}%
+              </text>
+              <text x={p.x} y={h - 5} textAnchor="middle" fontSize="9" fill="#5F6368">
+                {p.label}
+              </text>
+            </g>
+          );
         })}
       </svg>
     </div>
@@ -926,16 +972,25 @@ export default function App() {
                 </p>
 
                 {activeResult.longitudinal_diff && (
-                  <div style={{ padding: 10, background: 'var(--md-canvas)', borderRadius: 8, border: '1px solid var(--md-border-light)', fontSize: 12, marginBottom: 12 }}>
-                    <b>Missing-Data-Aware Longitudinal Diff:</b>
-                    {activeResult.longitudinal_diff.physiological?.length > 0 && (
-                      <div style={{ color: 'var(--md-text-primary)', marginTop: 4 }}>
-                        Physiological changes: {activeResult.longitudinal_diff.physiological.join(' · ')}
-                      </div>
-                    )}
-                    {activeResult.longitudinal_diff.missing_artifacts?.length > 0 && (
-                      <div style={{ color: '#B06000', marginTop: 4 }}>
-                        Missingness artifact: {activeResult.longitudinal_diff.missing_artifacts.join(' · ')}
+                  <div style={{ padding: 12, background: 'var(--md-canvas)', borderRadius: 10, border: '1px solid var(--md-border-light)', fontSize: 12, marginBottom: 12 }}>
+                    <div style={{ fontWeight: 600, marginBottom: 6, color: 'var(--md-text-primary)' }}>
+                      Missing-Data-Aware Longitudinal Diff
+                    </div>
+                    {activeResult.longitudinal_diff.physiological?.length === 0 &&
+                    activeResult.longitudinal_diff.missing_artifacts?.length === 0 ? (
+                      <span className="badge badge-low">No vital or lab changes since previous visit (identical profile)</span>
+                    ) : (
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                        {(activeResult.longitudinal_diff.physiological || []).map((item, idx) => (
+                          <span key={`p-${idx}`} className="badge" style={{ background: 'var(--md-primary-tint)', color: '#174EA6' }}>
+                            {item}
+                          </span>
+                        ))}
+                        {(activeResult.longitudinal_diff.missing_artifacts || []).map((item, idx) => (
+                          <span key={`m-${idx}`} className="badge badge-moderate">
+                            {item}
+                          </span>
+                        ))}
                       </div>
                     )}
                   </div>
