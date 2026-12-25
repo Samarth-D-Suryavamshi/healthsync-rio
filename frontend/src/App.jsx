@@ -8,6 +8,7 @@ import {
   Download,
   Eye,
   FileSpreadsheet,
+  Info,
   LayoutDashboard,
   Lock,
   LogOut,
@@ -46,7 +47,7 @@ const INITIAL_FORM = {
 
 function HealthSyncLogo({ size = 28 }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 36 36" fill="none" aria-label="HealthSync Logo">
+    <svg width={size} height={size} viewBox="0 0 36 36" fill="none" aria-label="CardioPrism Logo">
       <defs>
         <linearGradient id="hsLogoGrad" x1="0" y1="0" x2="36" y2="36" gradientUnits="userSpaceOnUse">
           <stop offset="0%" stopColor="#1A73E8" />
@@ -408,7 +409,7 @@ export default function App() {
     try {
       await api.login(loginUser, loginPass);
       setAuthed(true);
-      pushToast('Signed in to HealthSync Clinical Workstation');
+      pushToast('Signed in to CardioPrism Clinical Workstation');
     } catch (err) {
       setLoginErr(err.message);
     }
@@ -583,7 +584,7 @@ export default function App() {
           <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 12 }}>
             <HealthSyncLogo size={32} />
             <div>
-              <div style={{ fontSize: 18, fontWeight: 600 }}>HealthSync</div>
+              <div style={{ fontSize: 18, fontWeight: 600 }}>CardioPrism</div>
               <div style={{ fontSize: 12, color: 'var(--md-text-secondary)' }}>Clinical Decision Support</div>
             </div>
           </div>
@@ -626,8 +627,8 @@ export default function App() {
         <div className="brand" style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
           <HealthSyncLogo size={28} />
           <div>
-            <div className="brand-title">HealthSync</div>
-            <div className="brand-sub">CVD Risk Engine v2.0</div>
+            <div className="brand-title">CardioPrism</div>
+            <div className="brand-sub">Calibrated Cardiovascular Risk Intelligence</div>
           </div>
         </div>
         <button className={`nav-item ${screen === 'dashboard' ? 'active' : ''}`} onClick={() => setScreen('dashboard')}>
@@ -769,8 +770,8 @@ export default function App() {
                 </div>
               </div>
 
-              <div className="grid-2" style={{ marginBottom: 20, alignItems: 'stretch' }}>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 20, minWidth: 0 }}>
+              <div style={{ display: 'flex', gap: 20, marginBottom: 20, alignItems: 'stretch', minWidth: 0 }}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 20, flex: 1, minWidth: 0 }}>
                   <div className="card">
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
                       <h3 style={{ margin: 0, fontSize: 15 }}>Risk Tier Distribution</h3>
@@ -843,7 +844,7 @@ export default function App() {
                     </div>
                   </div>
                 </div>
-                <div className="card" style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+                <div className="card" style={{ display: 'flex', flexDirection: 'column', minWidth: 0, flex: 1 }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
                     <h3 style={{ margin: 0, fontSize: 15 }}>Recent Assessments</h3>
                     <button className="btn btn-outlined" onClick={() => setScreen('history')}>
@@ -879,6 +880,7 @@ export default function App() {
                     </table>
                   </div>
                 </div>
+
               </div>
             </>
           )}
@@ -1304,7 +1306,7 @@ export default function App() {
                                 }}
                                 onClick={() => {
                                   const top2 = (activeResult.attributions || []).slice(0, 2).map((a) => a.feature_name).join(', ');
-                                  const brief = `HealthSync Brief | ${activeResult.patient_ref} | ${activeResult.risk_tier} Risk (${(activeResult.prediction_probability * 100).toFixed(1)}%)\nTop Drivers: ${top2}\nModel: ${activeResult.model_version} | Completeness: ${activeResult.data_completeness}%`;
+                                  const brief = `CardioPrism Brief | ${activeResult.patient_ref} | ${activeResult.risk_tier} Risk (${(activeResult.prediction_probability * 100).toFixed(1)}%)\nTop Drivers: ${top2}\nModel: ${activeResult.model_version} | Completeness: ${activeResult.data_completeness}%`;
                                   navigator.clipboard?.writeText(brief);
                                   pushToast('Clinical note copied');
                                   setShowOptions(false);
@@ -1461,6 +1463,139 @@ export default function App() {
                   );
                 })()}
               </div>
+
+              {(() => {
+                const res = activeResult;
+                const prob = res ? (res.prediction_probability ?? 0) : 0;
+                const pct = (prob * 100).toFixed(1);
+                const tier = res?.risk_tier === 'High'
+                  ? 'High'
+                  : res?.risk_tier === 'Moderate'
+                    ? 'Moderate'
+                    : res?.risk_tier === 'Low'
+                      ? 'Low'
+                      : prob > 0.65
+                        ? 'High'
+                        : prob > 0.2
+                          ? 'Moderate'
+                          : 'Low';
+                const tierCls = tier === 'Low' ? 'badge-low' : tier === 'Moderate' ? 'badge-moderate' : 'badge-high';
+                const tierLabel = tier === 'Low' ? 'Low (<20%)' : tier === 'Moderate' ? 'Moderate (20–65%)' : 'High (>65%)';
+                const attrs = (res && res.attributions) || [];
+                const filtered = attrs.filter((a) => Math.abs(a.attribution_value) >= 0.0005);
+                const positives = filtered
+                  .filter((a) => a.attribution_value > 0)
+                  .sort((a, b) => b.attribution_value - a.attribution_value)
+                  .slice(0, 3);
+                const negatives = filtered
+                  .filter((a) => a.attribution_value < 0)
+                  .sort((a, b) => a.attribution_value - b.attribution_value)
+                  .slice(0, 3);
+                const plainLabel = (name) => {
+                  const map = {
+                    RESTINGBP: 'blood pressure at rest',
+                    Cholesterol: 'cholesterol (blood fat)',
+                    MaxHR: 'maximum heart rate',
+                    Oldpeak: 'heart stress test reading',
+                    FastingBS: 'blood sugar when fasting',
+                    Age: 'age',
+                    Sex_M: 'being male',
+                    Sex_F: 'being female',
+                    ChestPainType_ASY: 'no chest pain during exercise',
+                    ChestPainType_ATA: 'anginal chest pain',
+                    ChestPainType_NAP: 'non-anginal chest pain',
+                    ChestPainType_TA: 'typical angina chest pain',
+                    ExerciseAngina_Y: 'chest pain when exercising',
+                    ExerciseAngina_N: 'no chest pain when exercising',
+                    ST_Slope_Flat: 'flat heart stress test pattern',
+                    ST_Slope_Up: 'up-sloping heart stress test pattern',
+                    ST_Slope_Down: 'down-sloping heart stress test pattern',
+                    RestingECG_Normal: 'normal resting ECG',
+                    RestingECG_ST: 'ST-segment change on resting ECG',
+                    RestingECG_LVH: 'left ventricular hypertrophy',
+                    FastingBS_0: 'normal fasting blood sugar',
+                    FastingBS_1: 'elevated fasting blood sugar',
+                  };
+                  if (name in map) return map[name];
+                  const parts = name.split(/(?=[A-Z])|_/).filter(Boolean);
+                  return parts.map((p) => p.charAt(0).toUpperCase() + p.slice(1).toLowerCase()).join(' ');
+                };
+                const driverPct = (v) => Math.min(100, Math.abs(Number(v)) * 100);
+                const topDrivers = positives.map((a) => plainLabel(a.feature_name)).join(', ') || 'none';
+                const protectors = negatives.map((a) => plainLabel(a.feature_name)).join(', ') || 'none';
+                const summarySentence = `Your risk goes up mainly because of ${topDrivers}, and comes down a bit because of ${protectors}.`;
+                const recText =
+                  tier === 'Low'
+                    ? 'Keep up healthy habits and get routine checkups; contact your doctor if you notice new symptoms.'
+                    : tier === 'Moderate'
+                      ? 'Talk to a doctor about lifestyle changes (diet, activity, blood pressure) and possibly more tests.'
+                      : 'Contact a doctor soon to discuss next steps and ways to lower your risk.';
+                return (
+                  <div className="card" style={{ marginTop: 10 }}>
+                <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10, marginBottom: 12 }}>
+                  <Info size={16} style={{ color: 'var(--md-primary)', flexShrink: 0 }} />
+                  <div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 16, fontWeight: 600, color: 'var(--md-text-primary)', marginBottom: 6 }}>
+                      Explainable AI
+                    </div>
+                    <p style={{ fontSize: 12.5, color: 'var(--md-text-secondary)', lineHeight: 1.5, margin: 0 }}>
+                      A plain-language breakdown of what is driving this result, so you can understand it without a medical background.
+                    </p>
+                  </div>
+                </div>
+
+                <div style={{ marginBottom: 14 }}>
+                  <div style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--md-text-primary)', marginBottom: 6 }}>What this means</div>
+                  <p style={{ fontSize: 13, color: 'var(--md-text-secondary)', lineHeight: 1.5, margin: 0 }}>
+                    Your estimated chance of a cardiovascular (heart/blood-vessel) problem is <b className="tabular-nums">{pct}%</b> &mdash; doctors would call this <b className={"badge " + tierCls}>{tierLabel}</b> risk.
+                  </p>
+                </div>
+
+                {positives.length > 0 && (
+                  <div style={{ marginBottom: 14 }}>
+                    <div style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--md-text-primary)', marginBottom: 6 }}>Why &mdash; top risk drivers</div>
+                    <p style={{ fontSize: 12.5, color: 'var(--md-text-secondary)', lineHeight: 1.5, margin: '0 0 8px 0' }}>These factors raise the estimated risk:</p>
+                    <ul style={{ margin: 0, paddingLeft: 16, color: 'var(--md-text-secondary)', lineHeight: 1.5 }}>
+                      {positives.map((a) => (
+                        <li key={a.feature_name} style={{ marginBottom: 5, fontSize: 13 }}>
+                          {plainLabel(a.feature_name)} &mdash; this raises the risk by roughly <b className="tabular-nums">{driverPct(a.attribution_value)}%</b>.
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                {negatives.length > 0 && (
+                  <div style={{ marginBottom: 14 }}>
+                    <div style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--md-text-primary)', marginBottom: 6 }}>What helps &mdash; protective factors</div>
+                    <p style={{ fontSize: 12.5, color: 'var(--md-text-secondary)', lineHeight: 1.5, margin: '0 0 8px 0' }}>These factors lower the estimated risk:</p>
+                    <ul style={{ margin: 0, paddingLeft: 16, color: 'var(--md-text-secondary)', lineHeight: 1.5 }}>
+                      {negatives.map((a) => (
+                        <li key={a.feature_name} style={{ marginBottom: 5, fontSize: 13 }}>
+                          {plainLabel(a.feature_name)} &mdash; this lowers the risk by roughly <b className="tabular-nums">{driverPct(a.attribution_value)}%</b>.
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                <div style={{ marginBottom: 14, padding: 10, background: 'var(--md-low-tint)', borderRadius: 8, border: '1px solid var(--md-border-light)' }}>
+                  <div style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--md-text-primary)', marginBottom: 6, display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <CheckCircle2 size={14} style={{ color: 'var(--md-low)' }} /> Simple summary
+                  </div>
+                  <p style={{ fontSize: 13, color: 'var(--md-text-secondary)', lineHeight: 1.5, margin: 0 }}>{summarySentence}</p>
+                </div>
+
+                <div>
+                  <div style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--md-text-primary)', marginBottom: 6, display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <AlertTriangle size={14} style={{ color: tier === "High" ? 'var(--md-high)' : 'var(--md-moderate)' }} /> What to do next
+                  </div>
+                  <p style={{ fontSize: 13, color: 'var(--md-text-secondary)', lineHeight: 1.5, margin: 0 }}>{recText}</p>
+                </div>
+              </div>
+                );
+              })()
+              }
 
               <div className="card">
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -2153,7 +2288,7 @@ export default function App() {
 
                 <div style={{ padding: 12, background: 'var(--md-primary-tint)', borderRadius: 8, border: '1px solid #D2E3FC', fontSize: 12, color: '#174EA6' }}>
                   <div style={{ fontWeight: 600, marginBottom: 4 }}>Clinical Decision Support — Not a Diagnostic Tool</div>
-                  HealthSync provides risk estimates and decision support only. Final diagnosis and treatment decisions
+                  CardioPrism provides risk estimates and decision support only. Final diagnosis and treatment decisions
                   must be made by a qualified healthcare professional based on full clinical evaluation.
                 </div>
               </div>
