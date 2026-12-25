@@ -1,7 +1,7 @@
-# HealthSync SaaS MVP-1 — Complete Feature Catalog
+# CardioPrism SaaS MVP-1 — Complete Feature Catalog
 
 ## 1. Deep Learning & Explainability Engine
-- **Calibrated ResMLP Classifier (`healthsync_resmlp.keras`)**: Residual Multi-Layer Perceptron with SiLU activations, BatchNormalization, Dropout (0.30 / 0.20), AdamW, Cosine Annealing, and post-hoc Temperature Scaling (`calibration_temp.json`).
+- **Calibrated ResMLP Classifier (`CardioPrism_resmlp.keras`)**: Residual Multi-Layer Perceptron with SiLU activations, BatchNormalization, Dropout (0.30 / 0.20), AdamW, Cosine Annealing, and post-hoc Temperature Scaling (`calibration_temp.json`).
 - **Cold-Start Artifact Verification**: Startup routine validates presence and executes a dummy forward pass on all required ML artifacts before accepting requests.
 - **Scikit-Learn Preprocessing Pipeline (`preprocessor.pkl`)**: Leak-free `StandardScaler` + `OneHotEncoder` transforming 11 canonical clinical inputs into 21 encoded features, with median cholesterol imputation (`237.0 mg/dL`) and binary `cholesterol_missing` indicator.
 - **Vectorized Integrated Gradients (`tf.GradientTape`)**: Single-pass batched path-integral feature attribution (<50ms) contrasting risk-elevating (+) and protective (-) drivers, rendered as a diverging attribution bar chart on the Results screen (top drivers also exposed via the Results Options menu beside the risk percentage).

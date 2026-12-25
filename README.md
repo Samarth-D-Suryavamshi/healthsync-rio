@@ -1,8 +1,8 @@
-# HealthSync SaaS MVP-1 — Clinical Decision Support
+# CardioPrism SaaS MVP-1 — Clinical Decision Support
 
-Explainable cardiovascular disease (CVD) risk assessment platform built around a calibrated **ResMLP** deep tabular neural network (`healthsync_resmlp.keras`), **FastAPI**, **PostgreSQL 16**, **Vite + React** (Google Material Design 3), and **Docker**.
+Explainable cardiovascular disease (CVD) risk assessment platform built around a calibrated **ResMLP** deep tabular neural network (`CardioPrism_resmlp.keras`), **FastAPI**, **PostgreSQL 16**, **Vite + React** (Google Material Design 3), and **Docker**.
 
-> **Regulatory & Clinical Disclaimer**: HealthSync is a clinical decision-support and educational tool and is not an autonomous diagnostic platform. All `patient_ref` identifiers are non-PII tokens.
+> **Regulatory & Clinical Disclaimer**: CardioPrismis a clinical decision-support and educational tool and is not an autonomous diagnostic platform. All `patient_ref` identifiers are non-PII tokens.
 
 ---
 
@@ -20,28 +20,67 @@ Explainable cardiovascular disease (CVD) risk assessment platform built around a
 ## Repository Structure
 
 ```text
-healthsync_build_delivery/
+CardioPrism_build_delivery/
 ├── artifacts/                 # Trained ResMLP model, preprocessor.pkl, calibration & metrics
+│   ├── CardioPrism_resmlp.keras
+│   ├── preprocessor.pkl
+│   ├── calibration_temp.json
+│   ├── feature_names.json
+│   └── training_metrics.json
 ├── backend/
 │   ├── app/
-│   │   ├── api/v1/router.py   # FastAPI endpoints (auth, predict, counterfactual, batches, exports, audit)
-│   │   ├── core/              # Settings (.env), SQLAlchemy database, JWT security
-│   │   ├── models/            # ORM models (assessments, attributions, overrides, scenarios, audit_logs, notifications)
-│   │   ├── schemas/           # Pydantic v2 validation schemas (HTTP 422 guardrails)
-│   │   ├── services/          # ml_engine.py, pdf_service.py, seed.py
-│   │   └── main.py            # FastAPI entrypoint & static frontend mount
+│   │   ├── __init__.py
+│   │   ├── main.py            # FastAPI entrypoint & lifespan (seed, artifact load, static mount)
+│   │   ├── api/
+│   │   │   ├── __init__.py
+│   │   │   └── v1/
+│   │   │       ├── __init__.py
+│   │   │       └── router.py  # All /api/v1 endpoints (auth, predict, counterfactual, batches, exports, audit)
+│   │   ├── core/
+│   │   │   ├── __init__.py
+│   │   │   ├── config.py      # Pydantic Settings (.env), AUTH, CORS, DATABASE_URL
+│   │   │   ├── database.py    # SQLAlchemy engine, SessionLocal, Base
+│   │   │   └── security.py    # PyJWT HS256, verify_credentials, get_current_user
+│   │   ├── models/
+│   │   │   ├── __init__.py
+│   │   │   └── assessment.py  # SQLAlchemy ORM models (assessments, attributions, overrides, scenarios, audit_logs, notifications, batch_jobs)
+│   │   ├── schemas/
+│   │   │   ├── __init__.py
+│   │   │   └── assessment.py  # Pydantic v2 validation schemas (HTTP 422 guardrails)
+│   │   └── services/
+│   │       ├── __init__.py
+│   │       ├── ml_engine.py   # ResMLP inference, Integrated Gradients, OOD, sensitivity band, counterfactuals, sanitize_for_json
+│   │       ├── pdf_service.py # ReportLab 1-page clinical PDF export
+│   │       └── seed.py        # seed_initial_data() — 3 demo + 22-visit longitudinal seed on empty DB
 │   ├── tests/
-│   │   ├── sample_test_cases.csv
 │   │   ├── test_api.py        # End-to-end API integration tests
-│   │   └── test_ml_engine.py  # Unit & logic tests for ML, OOD, counterfactuals, sanitization
-│   └── requirements.txt
+│   │   ├── test_ml_engine.py  # Unit & logic tests for ML, OOD, counterfactuals, sanitization
+│   │   ├── sample_test_cases.csv
+│   │   └── test.csv
+│── requirements.txt
 ├── frontend/                  # Vite + React Material Design 3 web application
+│   ├── index.html
+│   ├── vite.config.js
+│   ├── package.json
+│   ├── package-lock.json
+│   └── src/
+│       ├── main.jsx
+│       ├── App.jsx            # All 6 screens (Dashboard, Assessment, Results, History, Care Plan, Settings)
+│       ├── api/client.js      # Fetch wrapper for /api/v1 endpoints
+│       └── styles/theme.css   # MD3 clinical palette, interactions, print stylesheet
 ├── .env.example               # Environment configuration template
+├── .gitignore
+├── LICENSE
 ├── docker-compose.yml         # PostgreSQL 16 + FastAPI/React container stack
 ├── Dockerfile
-├── ARCHITECTURE.md            # System architecture, UML, sequence & ER diagrams
+├── server.ps1                 # Local PowerShell launcher
+├── README.md                  # This file
 ├── FEATURES.md                # Full feature inventory
-└── server.ps1                 # Local PowerShell launcher
+├── ARCHITECTURE.md            # System architecture, UML, sequence & ER diagrams
+├── CHAT_IMPLEMENTATION_DOC.md # Chat implementation history & decision record
+├── TEST_RESULTS.md            # Frontend build & runtime error test results
+├── SPEC_BUNDLE.md             # Dataset manifest, PRD, SDD, user journey & specs
+├── training_results_summary.txt
 ```
 
 ---
@@ -50,10 +89,10 @@ healthsync_build_delivery/
 
 1. Navigate to the delivery folder:
    ```powershell
-   cd "healthsync rio\healthsync_build_delivery"
+   cd "CardioPrism rio\CardioPrism_build_delivery"
    ```
 2. (Optional) Copy `.env.example` to `.env` to customize credentials or secret keys.
-3. Build and start PostgreSQL + the HealthSync web app:
+3. Build and start PostgreSQL + the CardioPrismweb app:
    ```powershell
    docker compose up -d --build
    ```
@@ -61,7 +100,7 @@ healthsync_build_delivery/
    - **Username**: `clinician`
    - **Password**: `HealthSync#2026`
 
-On first boot with an empty database, `seed_initial_data()` automatically populates 3 demo assessments (`HS-DEMO-101`, `HS-DEMO-102`, `HS-DEMO-103`) across Low, Moderate, and High risk tiers.
+On first boot with an empty database, `seed_initial_data()` automatically populates 3 demo assessments (`HS-DEMO-101`, `HS-DEMO-102`, `HS-DEMO-103`) plus a 22-visit, 6-month longitudinal seed across 6 patients (`HS-SEED-101`…`HS-SEED-106`) — 25 assessments total — spanning Low, Moderate, and High risk tiers with longitudinal sparklines out of the box.
 
 ---
 
@@ -82,13 +121,13 @@ On first boot with an empty database, `seed_initial_data()` automatically popula
 Run all unit, logic, and end-to-end integration tests inside the running Docker container:
 
 ```powershell
-docker exec healthsync_build_delivery-app-1 pytest backend/tests/ -v
+docker exec CardioPrism_build_delivery-app-1 pytest backend/tests/ -v
 ```
 
 To rebuild the frontend bundle locally before rebuilding Docker:
 
 ```powershell
-cd "healthsync rio\healthsync_build_delivery\frontend"
+cd "CardioPrism rio\CardioPrism_build_delivery\frontend"
 npm install
 npm run build
 ```

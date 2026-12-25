@@ -1,7 +1,7 @@
-﻿# HealthSync — Chat Implementation History & Decision Record
+﻿# CardioPrism— Chat Implementation History & Decision Record
 
-**Project:** HealthSync SaaS MVP-1 (Single-User CVD Clinical Decision Support)
-**Delivery folder:** `healthsync_build_delivery`
+**Project:** CardioPrismSaaS MVP-1 (Single-User CVD Clinical Decision Support)
+**Delivery folder:** `CardioPrism_build_delivery`
 **Document purpose:** Complete record of every feature request from the implementation chat history, the reasoning behind each decision, and the resulting file-by-file changes.
 
 > **Note on provenance:** The chat transcript itself is not available to this agent. This document reconstructs the full request inventory and decision rationale from the delivered source code (which reflects every accepted/modified request) and from the 16 requests enumerated by the user. Turn numbers are assigned sequentially to reflect the logical order in which requests were raised and resolved.
@@ -10,9 +10,9 @@
 
 ## 1. Project Overview
 
-### 1.1 What HealthSync Is
+### 1.1 What CardioPrismIs
 
-HealthSync is a **single-user CVD (cardiovascular disease) clinical decision support MVP-1**. It is a desktop-style clinical workstation, not an autonomous diagnostic platform. A single authenticated clinician can:
+CardioPrismis a **single-user CVD (cardiovascular disease) clinical decision support MVP-1**. It is a desktop-style clinical workstation, not an autonomous diagnostic platform. A single authenticated clinician can:
 
 - Run manual cardiovascular risk assessments (11 canonical clinical inputs + optional SaaS context).
 - Upload and run batch assessments (CSV / XLSX / JSON).
@@ -30,7 +30,7 @@ All `patient_ref` values are non-PII tokens.
 |-------|-----------|---------|
 | API | FastAPI + Uvicorn | REST backend, JWT auth, SQLAlchemy ORM |
 | Database | PostgreSQL 16 | Assessment, attribution, override, notification, batch, audit persistence |
-| ML model | Keras 3 ResMLP (`healthsync_resmlp.keras`) | Calibrated CVD risk classifier (SiLU, BatchNorm, Dropout, AdamW, Cosine Annealing) |
+| ML model | Keras 3 ResMLP (`CardioPrism_resmlp.keras`) | Calibrated CVD risk classifier (SiLU, BatchNorm, Dropout, AdamW, Cosine Annealing) |
 | Preprocessing | scikit-learn `preprocessor.pkl` | `StandardScaler` + `OneHotEncoder`; 11 canonical inputs → 21 encoded features; median cholesterol imputation (237 mg/dL) + `cholesterol_missing` indicator |
 | Explainability | Integrated Gradients (`tf.GradientTape`) | Single-pass batched feature attribution (<50 ms); diverging attribution bar chart |
 | Calibration | Temperature Scaling (`calibration_temp.json`) | Post-hoc probability calibration |
@@ -218,7 +218,7 @@ The table below lists every request from the chat history, its origin turn, the 
 
 ### 4.1 `frontend/src/App.jsx`
 
-**Path:** `healthsync_build_delivery/frontend/src/App.jsx` (1,929 lines)
+**Path:** `CardioPrism_build_delivery/frontend/src/App.jsx` (1,929 lines)
 
 **What changed & why:**
 - **Topbar cleanup (req #2):** Removed any privacy/model badges; topbar now shows screen title, bell + unread count, New Assessment, and notification drawer (App.jsx:561-631).
@@ -273,7 +273,7 @@ const total = Math.max(1, low + mod + high);
 
 ### 4.2 `frontend/src/styles/theme.css`
 
-**Path:** `healthsync_build_delivery/frontend/src/styles/theme.css` (416 lines)
+**Path:** `CardioPrism_build_delivery/frontend/src/styles/theme.css` (416 lines)
 
 **What changed & why:**
 - **MD3 clinical palette (req #5):** `--md-primary #1A73E8`, `--md-low #1E8E3E`, `--md-moderate #F9AB00`, `--md-high #D93025`, plus tints and surface/canvas/border/text variables (theme.css:1-18).
@@ -302,7 +302,7 @@ const total = Math.max(1, low + mod + high);
 
 ### 4.3 `frontend/src/api/client.js`
 
-**Path:** `healthsync_build_delivery/frontend/src/api/client.js` (167 lines)
+**Path:** `CardioPrism_build_delivery/frontend/src/api/client.js` (167 lines)
 
 **What changed & why:**
 - This file is the API client layer supporting all features. No request directly modified its shape, but it underpins requests #1 (predict/counterfactual), #8 (downloadPdf/downloadFhir), #3 (markRead), #10 (batch), #11 (seed triggers server-side), #15 (verification).
@@ -316,7 +316,7 @@ async downloadPdf(id, patientRef) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = `healthsync_${patientRef}_${id}.pdf`;
+  a.download = `CardioPrism_${patientRef}_${id}.pdf`;
   a.click();
   URL.revokeObjectURL(url);
 },
@@ -325,7 +325,7 @@ async downloadFhir(id, patientRef) {
   const data = await res.json();
   const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/fhir+json' });
   const url = URL.createObjectURL(blob);
-  a.download = `healthsync_${patientRef}_${id}_fhir.json`;
+  a.download = `CardioPrism_${patientRef}_${id}_fhir.json`;
   ...
 }
 ```
@@ -334,7 +334,7 @@ async downloadFhir(id, patientRef) {
 
 ### 4.4 `backend/app/services/seed.py`
 
-**Path:** `healthsync_build_delivery/backend/app/services/seed.py` (325 lines)
+**Path:** `CardioPrism_build_delivery/backend/app/services/seed.py` (325 lines)
 
 **What changed & why (req #11, #12):**
 - **`DEMO_VISITS`** (seed.py:8-143): 3 demo assessments (HS-DEMO-101 Low, HS-DEMO-102 High→Moderate→Low trajectory, HS-DEMO-103 missing-cholesterol artifact → measured follow-up). Models **visits/encounters** via `EncounterType` and `patient_ref`, not isolated tests.
@@ -359,7 +359,7 @@ SEED_VISITS_6MONTH = [
 
 ### 4.5 `backend/app/api/v1/router.py`
 
-**Path:** `healthsync_build_delivery/backend/app/api/v1/router.py` (775 lines)
+**Path:** `CardioPrism_build_delivery/backend/app/api/v1/router.py` (775 lines)
 
 **What changed & why:**
 - This is the central FastAPI router. All endpoints supporting the implemented features live here. No single request rewrote the router, but the following directly serve chat requests:
@@ -397,7 +397,7 @@ def analytics_summary(db: Session = Depends(get_db), _: str = Depends(get_curren
 
 ### 4.6 `backend/app/schemas/assessment.py`
 
-**Path:** `healthsync_build_delivery/backend/app/schemas/assessment.py` (76 lines)
+**Path:** `CardioPrism_build_delivery/backend/app/schemas/assessment.py` (76 lines)
 
 **What changed & why:**
 - Pydantic v2 schemas define validation guardrails (HTTP 422). Supports requests #1 (11 canonical inputs), #9 (Cholesterol `ge=0, le=600` allowing 0 as missing marker), #6 (optional SaaS context fields), #10 (batch input validation via `AssessmentInput`).
@@ -413,7 +413,7 @@ Cholesterol: int = Field(..., ge=0, le=600)
 
 ### 4.7 `FEATURES.md`
 
-**Path:** `healthsync_build_delivery/FEATURES.md` (32 lines)
+**Path:** `CardioPrism_build_delivery/FEATURES.md` (32 lines)
 
 **What changed & why:**
 - This is the complete feature catalog, updated to reflect every implemented request. Sections:
@@ -432,7 +432,7 @@ Cholesterol: int = Field(..., ge=0, le=600)
 
 ### 4.8 `README.md`
 
-**Path:** `healthsync_build_delivery/README.md` (94 lines)
+**Path:** `CardioPrism_build_delivery/README.md` (94 lines)
 
 **What changed & why:**
 - User-facing quick start and how-to guide. Updated to describe the 6 screens (including Care Plan), the Options menu, keyboard shortcuts (Ctrl+K, N), notification drawer behavior, seed data (22 visits / 6 patients), and Model & Security governance.
@@ -669,5 +669,5 @@ def seed_initial_data(db: Session) -> None:
 
 ---
 
-**End of document.** This file serves as the complete record of why every HealthSync MVP-1 implementation decision was made, what was accepted/modified/rejected, and how each request maps to the delivered source code.
+**End of document.** This file serves as the complete record of why every CardioPrismMVP-1 implementation decision was made, what was accepted/modified/rejected, and how each request maps to the delivered source code.
 

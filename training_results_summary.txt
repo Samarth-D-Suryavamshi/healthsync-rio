@@ -2,7 +2,7 @@
 HEALTHSYNC SAAS MVP-1 - MODEL TRAINING REPORT
 ==================================================
 Date Generated (UTC): 2024-03-24
-Target Directory: /content/drive/MyDrive/healthsync rio/healthsync_build_delivery
+Target Directory: /content/drive/MyDrive/CardioPrism rio/CardioPrism_build_delivery
 
 DATASET ANALYSIS:
 - Combined Sources: UCI Heart Disease (#45) & Kaggle Heart Failure Prediction

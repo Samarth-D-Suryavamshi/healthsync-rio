@@ -1,9 +1,9 @@
 
 
-===== FILE: HealthSync Dataset Manifest & Staging Guide.txt =====
+===== FILE: CardioPrismDataset Manifest & Staging Guide.txt =====
 
-﻿Dataset Acquisition & Manifest — HealthSync SaaS MVP-1
-Direct automated download of the Kaggle and UCI CSV files into Google Drive is blocked here without external Kaggle credentials or raw binary mirrors, so use this manifest to stage the training files inside healthsync rio before running the 5-fold CV script:
+﻿Dataset Acquisition & Manifest — CardioPrismSaaS MVP-1
+Direct automated download of the Kaggle and UCI CSV files into Google Drive is blocked here without external Kaggle credentials or raw binary mirrors, so use this manifest to stage the training files inside CardioPrism rio before running the 5-fold CV script:
 
 
 1. UCI Heart Disease Dataset (CC BY 4.0) — Source: https://archive.ics.uci.edu/dataset/45/heart+disease (4 institutional partitions: Cleveland, Hungarian, Switzerland, VA Long Beach).
@@ -50,16 +50,16 @@ df = kagglehub.load_dataset(
 print("First 5 records:", df.head())
 “
 3. Training & Development Readiness Checklist
-   * Place heart.csv and UCI source files under healthsync rio/data/raw/.
-   * Run leak-free Stratified 5-Fold CV to generate healthsync_resmlp.keras, preprocessor.pkl, feature_names.json, calibration_temp.json, and training_metrics.json.
+   * Place heart.csv and UCI source files under CardioPrism rio/data/raw/.
+   * Run leak-free Stratified 5-Fold CV to generate CardioPrism_resmlp.keras, preprocessor.pkl, feature_names.json, calibration_temp.json, and training_metrics.json.
    * Keep patient_ref anonymized and omit all models/ecg/ and sample_data/100.* files.
 
-===== FILE: HealthSync SaaS MVP-1 — Deep Learning PRD & User Journey.txt =====
+===== FILE: CardioPrismSaaS MVP-1 — Deep Learning PRD & User Journey.txt =====
 
-﻿HealthSync SaaS MVP-1 — Deep Learning PRD, Google UI Design & User Journey
+﻿CardioPrismSaaS MVP-1 — Deep Learning PRD, Google UI Design & User Journey
 Product Requirements Document & Technical Architecture Blueprint for Explainable Clinical Decision Support
 2. Architectural Transition: Removed vs. Retained vs. Replaced
-The following matrix itemizes the structural transformations executed across the HealthSync codebase between Phase-1 and SaaS MVP-1:
+The following matrix itemizes the structural transformations executed across the CardioPrismcodebase between Phase-1 and SaaS MVP-1:
 
 
 Subsystem / Capability
@@ -70,7 +70,7 @@ Subsystem / Capability
 	Clinical Prediction Model
 	
 
-	Replaced: Production Deep Tabular Neural Network (Residual MLP, BatchNorm, Dropout, AdamW, Cosine Annealing, Platt Calibration)
+	Replaced: Production Deep Tabular Neural Network (Residual MLP, BatchNorm, Dropout, AdamW, Cosine Annealing, Temperature Calibration)
 	Unified architecture, improved representational capacity, and robust post-hoc probability calibration.
 	ECG Signal Processing Pipeline
 	
@@ -90,12 +90,12 @@ Subsystem / Capability
 	Data Persistence
 	
 
-	Upgraded: Single-file, zero-config relational persistence via SQLite & SQLAlchemy ORM for assessments, batch histories, and longitudinal trends
-	Provides zero-setup persistent storage, longitudinal tracking, and portable database export without external server overhead.
+	Upgraded: Relational persistence via PostgreSQL 16 + SQLAlchemy ORM for assessments, batch histories, and longitudinal trends
+	Provides production-grade persistent storage, longitudinal tracking, and portable database export via Docker Compose.
 	Authentication & Authorization
 	
 
-	Streamlined: Frictionless single-user workspace with optional local passcode/API key (zero multi-tenant RBAC or role matrices)
+	Streamlined: Frictionless single-user workspace with JWT HS256 bearer authentication (username `clinician` / password `HealthSync#2026`, optional password change) (zero multi-tenant RBAC or role matrices)
 	Eliminates authentication friction and multi-user access complexity, tailoring MVP-1 specifically for individual clinical practitioners.
 	Frontend User Interface
 	
@@ -113,7 +113,7 @@ The tabular decision engine relies on a custom, fully connected residual archite
                               v
 +-------------------------------------------------------------+
 |   Preprocessing Pipeline (preprocessor.pkl: OneHot + Scale)  |
-|            Output: 20-Dimensional Dense Feature Vector       |
+|            Output: 21-Dimensional Dense Feature Vector       |
 +-------------------------------------------------------------+
                               |
                               v
@@ -163,14 +163,14 @@ The tabular decision engine relies on a custom, fully connected residual archite
                               |
                               v
 +-------------------------------------------------------------+
-|     Temperature Scaling / Platt Calibration Layer           |
+|     Temperature Scaling Layer           |
 |            Output: Calibrated Risk Probability P(CVD)       |
 +-------------------------------------------------------------+
 Architectural Parameters & Hyperparameters
-* Input Dimension: 20 preprocessed input dimensions produced via standard one-hot encoding of categorical variables (ChestPainType, RestingECG, ST_Slope, Sex) and z-score normalization of continuous variables (Age, RestingBP, Cholesterol, MaxHR, Oldpeak).
+* Input Dimension: 21 preprocessed input dimensions produced via standard one-hot encoding of categorical variables (ChestPainType, RestingECG, ST_Slope, Sex) and z-score normalization of continuous variables (Age, RestingBP, Cholesterol, MaxHR, Oldpeak), plus the binary `cholesterol_missing` indicator.
 * Activation Functions: Sigmoid Linear Unit ($\text{SiLU} / \text{Swish}$) across all intermediate projections to preserve non-linear gradient propagation without dying-neuron risks.
 * Regularization: Layer-specific Dropout ($0.30$ in primary block; $0.20$ in bottleneck block) paired with dynamic Batch Normalization applied post-activation. Weight decay fixed at $1\text{e-}4$ via the AdamW optimizer.
-* Output Layer & Calibration: Dense layer with a single unit followed by post-hoc Temperature Scaling/Platt Calibration to map logit outputs cleanly to true empirical probabilities:
+* Output Layer & Calibration: Dense layer with a single unit followed by post-hoc Temperature Scaling to map logit outputs cleanly to true empirical probabilities:
 
 
 $$P(\text{CVD}=1 \mid z) = \frac{1}{1 + \exp(-z / T)}$$
@@ -188,11 +188,11 @@ $$\mathcal{L}(y, \hat{y}) = - \left( (1 - \epsilon)y + \frac{\epsilon}{2} \right
 * Learning Rate Schedule: Initial learning rate of $1\text{e-}3$, modulated using Cosine Annealing with a minimum rate of $1\text{e-}6$. Early stopping triggered after 15 consecutive epochs without validation loss improvement.
 * Target Evaluation Metrics: Area Under the ROC Curve (AUC-ROC $\ge 0.90$), Area Under the Precision-Recall Curve (PR-AUC $\ge 0.88$), Brier Score ($\le 0.10$ demonstrating calibrated probability fidelity), Diagnostic Sensitivity ($\ge 0.85$), and Specificity ($\ge 0.82$).
 Inference Safety & Native Gradient Explainability
-* Startup Verification: Container cold-start routines verify pre-loaded weights (model.keras) and preprocessing pipelines (preprocessor.pkl). A failing checksum triggers immediate startup termination rather than runtime exceptions.
+* Startup Verification: Container cold-start routines verify presence of all required ML artifacts (CardioPrism_resmlp.keras, preprocessor.pkl, calibration_temp.json, feature_names.json) and execute a dummy forward pass before accepting requests. A missing artifact triggers startup termination rather than runtime exceptions.
 * Recursive Output Sanitization: All prediction returns pass through a sanitization handler (sanitize_for_json()) converting non-compliant IEEE floating points (NaN, Infinity, -Infinity) to explicit null values.
 * Real-Time Native Explainability Pipeline: Primary inference and Integrated Gradients attribution execute synchronously within $\le 50\text{ ms}$ via native TensorFlow graph operations, providing instant feature attributions alongside counterfactual "What-If" sliders without external worker queues.
 4. Professional UI Design System — Google Theme & Color Palette
-HealthSync MVP-1 adopts the Google Material Design 3 (M3) clinical design specification, prioritizing visual clarity, high readability, and clean visual hierarchy.
+CardioPrismMVP-1 adopts the Google Material Design 3 (M3) clinical design specification, prioritizing visual clarity, high readability, and clean visual hierarchy.
 
 
 Element / Semantic Role
@@ -222,7 +222,7 @@ Element / Semantic Role
 	Low Risk (Semantic Green)
 	#1E8E3E
 	#E6F4EA
-	Low Risk tier badge ($<20%$), protective SHAP feature attribution vectors
+	Low Risk tier badge ($<20%$), protective Integrated Gradients attribution vectors
 	Moderate Risk (Semantic Amber)
 	#F9AB00
 	#FEF7E0
@@ -230,17 +230,17 @@ Element / Semantic Role
 	High Risk (Semantic Red)
 	#D93025
 	#FCE8E6
-	High Risk tier badge ($>65%$), risk-elevating SHAP vectors, error states
+	High Risk tier badge ($>65%$), risk-elevating Integrated Gradients vectors, error states
 	Typography & Component Layout Rules
 * Font Families: Primary typography is set in Google Sans, with Inter and Roboto serving as system fallbacks. Tabular lining figures (font-variant-numeric: tabular-nums) are enforced across all probability outputs, physiological counts, and metric tables to maintain clean vertical alignment.
 * Scale Ramp: Follows a structured scale from Base (10pt) up to Page Titles (22pt), avoiding arbitrary styling or decorative font treatments.
 * Elevation & Borders: Replaces heavy drop shadows with structural hairlines (1px solid #DADCE0) paired with subtle ambient elevation (box-shadow: 0 1px 2px 0 rgba(60,64,67,0.30), 0 1px 3px 1px rgba(60,64,67,0.15)). Card corners are rounded to an 8px radius.
-* Navigation Shell: Fixed 240px collapsible left-hand navigation sidebar containing:
+* Navigation Shell: Fixed 248px collapsible left-hand navigation sidebar containing:
    * Dashboard Overview
    * New Risk Assessment
    * Patient Assessment History
-   * Population Trends & Analytics
-   * Account & Model Configuration
+   * Care Plan
+   * Model & Settings
 5. Complete User Inputs & Outputs Specification
 5.1 Retained & Locked Clinical Inputs (Zero Raw ECG Waveforms)
 These eleven canonical attributes map directly to the preprocessor pipeline:
@@ -307,14 +307,14 @@ Attribute Identifier
    * Low CVD Risk: $P(\text{CVD}) < 20.0%$ (Green: #1E8E3E)
    * Moderate CVD Risk: $20.0% \le P(\text{CVD}) \le 65.0%$ (Amber: #F9AB00)
    * Elevated / High CVD Risk: $P(\text{CVD}) > 65.0%$ (Red: #D93025)
-* Model Versioning Signature: Explicit model metadata string (HealthSync Deep Learning Risk Engine v2.0-tabular-resmlp).
+* Model Versioning Signature: Explicit model metadata string (CardioPrismDeep Learning Risk Engine v2.0-tabular-resmlp).
 * Native Integrated Gradients Attribution Chart: Visual horizontal diverging bar chart computed via path-integral gradients in <50ms, contrasting positive risk-elevating factors against negative protective factors.
 * Interactive Counterfactual "What-If" Simulation: Interactive sliders highlighting the minimum viable adjustments across modifiable factors (e.g. Cholesterol, RestingBP, MaxHR) required to reduce clinical risk tier.
 5.4 Approved & Locked SaaS MVP-1 Clinical Support Outputs
 * Data Completeness & Confidence Score: Real-time data quality score ($0% - 100%$) indicating input completeness and highlighting borderline entries (e.g., zero cholesterol or resting BP extremes).
 * Synthesized Plain-English Explanation: Clinical summary translating top algorithmic drivers into actionable observations (e.g., "Elevated ST depression combined with flat ST slope contributes 42% of the upward risk calculation").
 * Longitudinal Patient Risk Delta: Automatic delta calculation against previous assessments for the same patient reference ID (e.g., "-3.4% risk change since previous intake on 2024-08-14").
-* Standardized 1-Page PDF Export: Downloadable clinical summary sheet containing patient baseline values, model risk outputs, SHAP charts, timestamp tokens, and regulatory decision-support disclaimers.
+* Standardized 1-Page PDF Export: Downloadable clinical summary sheet containing patient baseline values, model risk outputs, Integrated Gradients attribution charts, timestamp tokens, and regulatory decision-support disclaimers.
 6. Detailed End-to-End User Journey (SaaS MVP-1)
 
 
@@ -349,12 +349,12 @@ Attribute Identifier
                                           |
                                           v
 +-----------------------------------------------------------------------------------+
-| Stage 6: SQLite Persistence, Longitudinal Tracking & Standardized PDF Export      |
-| Session Stored to SQLite -> Historical Delta Updated -> 1-Page Clinical PDF Export|
+| Stage 6: PostgreSQL 16 Persistence, Longitudinal Tracking & Standardized PDF Export      |
+| Session Stored to PostgreSQL 16 -> Historical Delta Updated -> 1-Page Clinical PDF Export|
 +-----------------------------------------------------------------------------------+
 Stage 1: Discovery & Instant Single-User Access
-* Clinicians launch the Google-styled single-user workspace immediately with zero login friction or role management, guided by an institutional non-diagnostic banner ("Clinical Decision-Support & Educational Tool — Not an Autonomous Diagnostic Platform").
-* Local single-user access is governed optionally by a simple environment passcode or API token, opening directly into the clinical workstation.
+* Clinicians sign in with single-user clinician credentials (JWT HS256 bearer token) to access the Google-styled workspace, guided by an institutional non-diagnostic banner ("Clinical Decision-Support & Educational Tool — Not an Autonomous Diagnostic Platform").
+* Local single-user access is governed by JWT HS256 bearer authentication (username `clinician`, password `HealthSync#2026`), opening directly into the clinical workstation.
 Stage 2: Dashboard Overview & Metric Aggregation
 * The primary landing view displays key performance indicators: Total Assessments Completed, High-Risk Flags Raised, Median Calibrated Score, and 30-Day Activity Trends.
 * Clinicians can review recent evaluations or click the primary CTA (New Risk Assessment) to launch the intake form.
@@ -368,7 +368,7 @@ Stage 5: Native Explainability & Interactive "What-If" Simulation
 * Clinicians review the Integrated Gradients attribution chart alongside a synthesized natural language summary highlighting top predictive drivers.
 * An interactive counterfactual slider module allows real-time manipulation of modifiable clinical variables (e.g., lowering systolic BP or cholesterol) to instantly simulate risk tier reductions.
 Stage 6: Persistence, Longitudinal Review & Export
-* The assessment result is written directly to the single-user SQLite database via SQLAlchemy ORM alongside the anonymized patient token.
+* The assessment result is written directly to the PostgreSQL 16 database via SQLAlchemy ORM alongside the anonymized patient token.
 * If prior records exist for that patient, an inline sparkline shows historical trajectory and risk score deltas.
 * Clinicians can click Export Clinical Report to generate a single-page PDF containing all intake inputs, calibrated risk scores, feature attribution graphs, and audit timestamps.
 7. MVP-1 Feature Matrix & Prioritization
@@ -398,11 +398,11 @@ Feature / System Module
 	Single-User Local Workspace
 	P0 (Must-Have)
 	Included
-	Zero-login direct workspace launch with optional local passcode/API token; complex RBAC removed for MVP-1.
-	SQLite & SQLAlchemy Persistence
+	JWT HS256 single-user workspace (username `clinician` / password `HealthSync#2026`); complex RBAC removed for MVP-1.
+	PostgreSQL 16 & SQLAlchemy Persistence
 	P0 (Must-Have)
 	Included
-	Zero-config SQLite file storage for single-user assessment records, batch logs, and longitudinal trend lines.
+	PostgreSQL 16 via SQLAlchemy ORM for single-user assessment records, batch logs, and longitudinal trend lines.
 	Exportable Clinical PDF Report
 	P0 (Must-Have)
 	Included
@@ -420,15 +420,15 @@ Feature / System Module
 	Included
 	CSV / XLSX drag-and-drop batch parser with auto-column mapping preview, sample template, and validation report.
 	8. Complete Technology Stack Specification
-The HealthSync SaaS MVP-1 platform operates on a lean, high-performance, single-user stack designed for zero-friction local or personal cloud deployment:
+The CardioPrismSaaS MVP-1 platform operates on a lean, high-performance, single-user stack designed for zero-friction local or personal cloud deployment:
 
 
 Architectural Layer
 	Technologies & Libraries
 	Technical Implementation & Responsibilities
 	Frontend Client
-	Vanilla HTML5, CSS3, JavaScript (ES6+), Chart.js / ApexCharts
-	Lightweight zero-build interface styled with Google Material Design 3 (M3) design tokens. Renders dynamic risk gauges, Integrated Gradients attribution charts, and longitudinal trend sparklines.
+	Vite + React 18, lucide-react, Google Material Design 3 (M3)
+	Single-page application styled with the MD3 clinical design token system. Renders dynamic risk gauges, Integrated Gradients attribution bars, longitudinal sparklines, and a print stylesheet for the Care Plan. Built with Vite and served by FastAPI static mount (dev server on port 5173).
 	Backend API Server
 	Python 3.11+, FastAPI, Uvicorn ASGI, Pydantic v2
 	High-throughput asynchronous web framework enforcing strict input validation schemas, HTTP 422 guardrails, multipart file upload parsing, and JSON float sanitization.
@@ -442,29 +442,30 @@ Architectural Layer
 	Pandas, OpenPyXL, ReportLab / WeasyPrint
 	Parses CSV and Excel (.xlsx) batch uploads with column auto-mapping. Generates publication-grade, 1-page clinical summary PDF sheets with audit timestamps.
 	Persistence & Storage
-	SQLite, SQLAlchemy ORM
-	Zero-configuration single-file database storing individual evaluations, batch run histories, and longitudinal patient tracking records.
+	PostgreSQL 16, SQLAlchemy ORM, psycopg2-binary
+	Relational database (deployed via Docker Compose) storing assessments, attributions, overrides, batch jobs, notifications, audit logs, and counterfactual scenarios.
 	DevOps & Quality
 	Pytest, HTTPX, PowerShell (server.ps1), Docker
 	Comprehensive test coverage across schemas, inference stability, and file uploads. Includes quick-launch PowerShell launcher and lightweight containerization.
 	9. Screen-by-Screen UI Architecture & Clinical Workflows
-HealthSync MVP-1 features a streamlined, single-user interface grounded in Google Material Design 3:
-* Persistent App Shell: Fixed 240px collapsible sidebar with Google Blue (#1A73E8) active navigation highlights across 5 views: Dashboard, New Risk Assessment, Assessment History, Insights & Trends, and Model Info & Settings. Top app bar displays the workspace title, a global "+ New Assessment" button, and a green system status pill (DL Model Ready).
-* Screen 1 — Dashboard Overview: Features 4 prominent KPI metric cards (Total Assessments, High-Risk Flags, Average Calibrated Risk Score, Recent Batch Status), a Risk Tier Distribution donut chart (rendered in Google Green, Amber, and Red), and a recent assessments table with quick row drill-down.
-* Screen 2 — New Risk Assessment (Dual-Mode Input): Headed by a Material 3 segmented toggle [ Manual Entry | Upload File ]:
-   * Manual Entry View: Grouped two-column cards separating Demographics & Vitals, Cardiac Exercise Metrics, and Optional SaaS Context (Patient Ref ID, auto-BMI, Smoking, Diabetes, Encounter Type) with real-time range guardrails and a sticky "Run Risk Assessment" CTA.
-   * Upload File View: Drag-and-drop CSV / Excel (.xlsx) dropzone with a downloadable sample CSV template, automated column-mapping review, pre-inference validation table highlighting out-of-range rows, and a "Run Batch Analysis" CTA.
-* Screen 3 — Assessment Results & Explainability View: Hero summary card presenting the Calibrated Probability Gauge ($0\% - 100\%$), semantic Risk Tier badge, Data Completeness score, Longitudinal Delta pill, and "Export PDF Report" action. Directly below, renders the Native Integrated Gradients attribution chart (red risk drivers vs green protective factors), a plain-English clinical summary card, and interactive "What-If" counterfactual sliders simulating modifiable metric reductions.
-* Screen 4 — Assessment History & Longitudinal Trends: Searchable and filterable table sorting records by Patient Ref ID, Risk Tier, Date, and Input Source (Manual vs Batch Upload). Clicking any Patient Ref ID expands an interactive longitudinal trend line comparing previous evaluations over time.
-* Screen 5 — Model Info & Settings: Details the active Keras 3 model version, validation metrics (AUC-ROC, Brier Score, Sensitivity, Specificity), single-click SQLite/CSV database backup exports, and official non-diagnostic academic disclaimers.
+CardioPrismMVP-1 features a streamlined, single-user interface grounded in Google Material Design 3:
+* Persistent App Shell: Fixed 248px collapsible sidebar with Google Blue (#1A73E8) active navigation highlights across 6 views: Dashboard, New Risk Assessment, Assessment History, Care Plan, Model & Settings, plus Results & Explainability. Top app bar displays the workspace title, a global "+ New Assessment" button, and a notification bell.
+* Screen 1 — Dashboard Overview: Features 4 prominent KPI metric cards (Total Assessments, High-Risk Flags, Median Calibrated Risk, Latest Batch Status), a Risk Tier Distribution donut chart (rendered in Google Green, Amber, and Red), Population Insights panel, and a recent assessments table with quick row drill-down.
+* Screen 2 — New Risk Assessment (Dual-Mode Input): Headed by a Material 3 segmented toggle [ Manual Entry | Upload CSV / XLSX / JSON ]:
+   * Manual Entry View: Grouped two-column cards separating Demographics & Vitals, Cardiac Exercise Metrics, and Optional SaaS Context (Patient Ref ID, auto-BMI, Smoking, Diabetes, Encounter Type) with real-time range guardrails, live Data Completeness %, and a sticky "Run Risk Assessment" CTA.
+   * Upload File View: Drag-and-drop CSV / Excel (.xlsx) / JSON dropzone with a downloadable sample CSV template, automated column-mapping review, pre-inference validation table highlighting out-of-range rows, and a "Run Batch Analysis" CTA.
+* Screen 3 — Assessment Results & Explainability View: Hero summary card presenting the Calibrated Probability Gauge ($0\% - 100\%$), semantic Risk Tier badge, Data Completeness score, Longitudinal Delta pill, and Results Options menu (Export 1-Page PDF, Copy Note, Flag / Disagree, FHIR R4). Directly below, renders the Native Integrated Gradients attribution bar chart (red risk drivers vs green protective factors), a plain-English clinical summary card, and interactive "What-If" counterfactual sliders simulating modifiable metric reductions.
+* Screen 4 — Assessment History & Longitudinal Trends: Searchable and filterable table sorting records by Patient Ref ID, Risk Tier, Date, and Input Source (Manual vs Batch Upload). Filter pills (All | High | Moderate | Low | Flagged | Batch) with per-row PDF and Care Plan action.
+* Screen 5 — Dedicated Care Plan: Two-step flow (select patient, then view plan) with follow-up checklist (Order Lipid Panel, Schedule Stress ECG, Lifestyle Counseling, Cardiology Referral), free-text clinician notes, care-plan targets & guidance, What-If counterfactual simulator, longitudinal history sparkline, and print support.
+* Screen 6 — Model & Settings: Details the active Keras 3 model version, validation metrics (AUC-ROC, Brier Score, Sensitivity, Specificity), Security panel (change password, export audit CSV, clear session), CSV and Snapshot (.zip) exports, and database reset.
 10. Training Strategy & Dataset Sources
 The tabular deep learning core relies on rigorous open clinical benchmark data, leak-free preprocessing, and formal probability calibration:
 * Dataset Sources: Primary training uses the combined UCI Heart Disease Dataset (curated Cleveland, Hungarian, Switzerland, VA Long Beach, and Statlog partitions) merged with the Kaggle Heart Failure Prediction Dataset (918+ records cleanly covering all 11 canonical inputs). External out-of-distribution benchmark verification evaluates aligned subsets of the BRFSS and Framingham Heart Study.
-* Data Cleaning & Leak-Free Pipelines: Median/KNN imputation is applied to anomalous zero-cholesterol and resting BP values, augmented by a binary missingness indicator column. StandardScaler and OneHotEncoder are fitted strictly inside cross-validation splits, expanding 11 raw inputs into 20+ dense features without test leakage.
-* Optimization & Post-Hoc Calibration: Trained via Stratified 5-Fold Cross-Validation using AdamW (lr=1e-3, weight_decay=1e-4) and Cosine Annealing. Logits pass through out-of-fold Platt / Temperature Scaling to guarantee reliable empirical risk probabilities.
-* Exported Model Artifacts: Produces versioned deployment files including healthsync_resmlp.keras, preprocessor.pkl, feature_names.json, calibration_temp.json, and training_metrics.json.
+* Data Cleaning & Leak-Free Pipelines: Median imputation is applied to anomalous zero-cholesterol values, augmented by a binary missingness indicator column. StandardScaler and OneHotEncoder are fitted strictly inside cross-validation splits, expanding 11 raw inputs into 21 dense features without test leakage.
+* Optimization & Post-Hoc Calibration: Trained via Stratified 5-Fold Cross-Validation using AdamW (lr=1e-3, weight_decay=1e-4) and Cosine Annealing. Logits pass through out-of-fold Temperature Scaling to guarantee reliable empirical risk probabilities.
+* Exported Model Artifacts: Produces versioned deployment files including CardioPrism_resmlp.keras, preprocessor.pkl, feature_names.json, calibration_temp.json, and training_metrics.json.
 11. Native Deep Learning Explainability (Integrated Gradients & What-If)
-To replace slow external perturbation routines (SHAP KernelExplainer and LIME), HealthSync MVP-1 adopts native gradient-based explainability running directly inside TensorFlow/Keras:
+To replace slow external perturbation routines (SHAP KernelExplainer and LIME), CardioPrismMVP-1 adopts native gradient-based explainability running directly inside TensorFlow/Keras:
 * Integrated Gradients (Primary Attribution): Evaluates path integrals of gradients along a straight path from a clinically neutral baseline $x'$ to the patient input $x$, satisfying completeness and implementation invariance axioms in <50 ms:
 
 
@@ -509,28 +510,28 @@ Deployment to production environments requires sign-off across four technical re
 * Test Suite Verification: Comprehensive Pytest test suite covering Pydantic schemas, ResMLP inference, Integrated Gradients attributions, CSV/XLSX file parsing, and PDF report generation.
 * Code Coverage: Maintain a minimum of $85%$ branch coverage across all backend data transformation and inference orchestration modules.
 
-===== FILE: HealthSync SaaS MVP-1 — End-to-End Guide.txt =====
+===== FILE: CardioPrismSaaS MVP-1 — End-to-End Guide.txt =====
 
-﻿HealthSync SaaS MVP-1 — End-to-End Product, Scope, Data, UI/UX & Release Guide
+﻿CardioPrismSaaS MVP-1 — End-to-End Product, Scope, Data, UI/UX & Release Guide
 1. Scope Locks & Workspace Consolidation
 * Single-user, local-first workspace (zero multi-tenant RBAC/organizations).
 * Complete ECG removal: no WFDB, no 1D-CNN, no Butterworth filter, no Canvas waveform viewer.
-* Reference PRD consolidated inside the healthsync rio Drive folder.
+* Reference PRD consolidated inside the CardioPrism rio Drive folder.
 2. Dataset & Training Strategy
 * Primary sources: UCI Heart Disease Dataset (Cleveland, Hungarian, Switzerland, VA Long Beach, Statlog) and Kaggle Heart Failure Prediction Dataset (918 records covering the 11 canonical features).
-* Leak-free Stratified 5-Fold CV with preprocessor.pkl, healthsync_resmlp.keras, calibration_temp.json, feature_names.json, and training_metrics.json.
+* Leak-free Stratified 5-Fold CV with preprocessor.pkl, CardioPrism_resmlp.keras, calibration_temp.json, feature_names.json, and training_metrics.json.
 3. Explainability, Guardrails & Hygiene
 * Native Integrated Gradients via tf.GradientTape (<50ms) and constrained "What-If" counterfactual sliders.
 * Strict Pydantic v2 validation (HTTP 422 on out-of-range inputs), sanitize_for_json(), anonymized patient_ref tokens, and non-diagnostic disclaimers on UI and 1-page PDF exports.
 
-===== FILE: HealthSync SaaS MVP-1 — SDD.txt =====
+===== FILE: CardioPrismSaaS MVP-1 — SDD.txt =====
 
-﻿HealthSync SaaS MVP-1 — Software Design Document (SDD)
+﻿CardioPrismSaaS MVP-1 — Software Design Document (SDD)
 1. Architecture & UML Overview
-* Frontend: Static HTML5/CSS3/JS with Google M3 tokens (#1A73E8), 5 screens, tabular numbers.
+* Frontend: Vite + React 18 (Material Design 3), 6 screens (Dashboard, New Assessment, Results & Explainability, History & Trends, Care Plan, Model & Settings), tabular numbers.
 * Backend: FastAPI + Uvicorn + Pydantic v2 + sanitize_for_json().
 * ML Engine: Keras 3 Residual Tabular MLP + Temperature Scaling + Integrated Gradients.
-* Storage: SQLite via SQLAlchemy ORM (batch_jobs, assessments, assessment_attributions, counterfactual_scenarios).
+* Storage: PostgreSQL 16 via SQLAlchemy ORM (batch_jobs, assessments, assessment_attributions, counterfactual_scenarios, notifications, audit_logs, assessment_overrides).
 2. API & Artifact Contracts
-* Endpoints: /api/v1/health, /api/v1/assessments/predict, /api/v1/assessments/counterfactual, /api/v1/assessments, /api/v1/assessments/{id}/pdf, /api/v1/batches/preview, /api/v1/batches/{batch_id}/run, /api/v1/analytics/summary.
-* Required artifacts: healthsync_resmlp.keras, preprocessor.pkl, feature_names.json, calibration_temp.json, training_metrics.json.
+* Endpoints: /api/v1/health, /api/v1/auth/login, /api/v1/auth/change-password, /api/v1/auth/me, /api/v1/assessments/predict, /api/v1/assessments, /api/v1/assessments/{id}, /api/v1/assessments/{id}/notes, /api/v1/assessments/{id}/override, /api/v1/assessments/counterfactual, /api/v1/assessments/counterfactual/minimum, /api/v1/assessments/{id}/counterfactuals, /api/v1/assessments/{id}/pdf, /api/v1/assessments/{id}/fhir, /api/v1/batches/preview, /api/v1/batches, /api/v1/batches/{batch_id}/run, /api/v1/analytics/summary, /api/v1/notifications, /api/v1/notifications/{id}/read, /api/v1/audit-logs, /api/v1/export/csv, /api/v1/export/snapshot, /api/v1/database/reset.
+* Required artifacts: CardioPrism_resmlp.keras, preprocessor.pkl, feature_names.json, calibration_temp.json, training_metrics.json.

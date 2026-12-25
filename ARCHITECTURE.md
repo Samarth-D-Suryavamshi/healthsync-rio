@@ -1,11 +1,11 @@
-# HealthSync SaaS MVP-1 — Architecture, UML, ER Diagrams & Schema
+# CardioPrism SaaS MVP-1 — Architecture, UML, ER Diagrams & Schema
 
 ## 1. High-Level System Architecture
 
 ```mermaid
 flowchart TB
   subgraph Client["Frontend (Vite + React M3 UI)"]
-    UI["5 Clinical Screens + Notifications + Keyboard Shortcuts"]
+    UI["6 Clinical Screens + Notifications + Keyboard Shortcuts"]
   end
   subgraph Backend["Backend (FastAPI + Uvicorn ASGI)"]
     AUTH["JWT Auth (PyJWT)"]
@@ -70,23 +70,56 @@ classDiagram
     +preprocessor: ColumnTransformer
     +temperature: float
     +feature_names: List~str~
+    +training_metrics: Dict
+    +loaded: bool
     +load_artifacts()
+    +_prepare_features(record)
     +_prepare_batch_features(records)
+    +_predict_prob(x_tensor)
     +predict_and_explain(record, steps)
     +simulate_counterfactual(baseline, overrides)
     +find_minimum_counterfactual(baseline)
     +compute_ood_flags(record)
     +compute_sensitivity_band(record, base_prob)
     +compute_longitudinal_diff(current, previous)
+    +generate_clinical_summary(prob, tier, attributions)
+    +classify_risk_tier(probability)
+    +compute_bmi(height_cm, weight_kg)
+    +compute_data_completeness(record)
+    +sanitize_for_json(obj)
   }
   class DBAssessment {
     +int id
     +str patient_ref
     +int age
+    +str sex
+    +str chest_pain_type
+    +int resting_bp
+    +int cholesterol
+    +int fasting_bs
+    +str resting_ecg
+    +int max_hr
+    +str exercise_angina
+    +float oldpeak
+    +str st_slope
+    +int cholesterol_missing
+    +float height_cm
+    +float weight_kg
+    +float bmi
+    +str smoking_status
+    +str diabetes_status
+    +str encounter_type
     +float prediction_probability
     +str risk_tier
+    +float data_completeness
+    +str clinical_summary
     +str clinician_notes
     +str follow_up_actions
+    +str follow_up_window
+    +str care_plan_json
+    +str input_source
+    +datetime created_at
+    +int batch_id
   }
   class DBAssessmentAttribution {
     +int id
@@ -100,9 +133,45 @@ classDiagram
     +str reason_code
     +str note
   }
+  class DBCounterfactualScenario {
+    +int id
+    +int assessment_id
+    +text modified_features_json
+    +float simulated_probability
+    +str simulated_tier
+    +datetime created_at
+  }
+  class DBNotification {
+    +int id
+    +str title
+    +text message
+    +str severity
+    +bool is_read
+    +int assessment_id
+    +datetime created_at
+  }
+  class DBAuditLog {
+    +int id
+    +str action
+    +str target_ref
+    +text details
+    +datetime created_at
+  }
+  class DBBatchJob {
+    +int id
+    +str filename
+    +str status
+    +int total_records
+    +int valid_records
+    +int processed_records
+    +text payload_json
+    +datetime created_at
+  }
   MLEngine --> DBAssessment : produces
   DBAssessment "1" *-- "many" DBAssessmentAttribution
   DBAssessment "1" *-- "many" DBAssessmentOverride
+  DBAssessment "1" *-- "many" DBCounterfactualScenario
+  DBBatchJob "1" *-- "many" DBAssessment
 ```
 
 ## 5. Entity-Relationship (ER) Diagram & Database Schema
@@ -195,12 +264,12 @@ erDiagram
 ```
 
 ## 6. REST API v1 Contract Summary
-- `POST /api/v1/auth/login`, `GET /api/v1/auth/me`
+- `POST /api/v1/auth/login`, `POST /api/v1/auth/change-password`, `GET /api/v1/auth/me`
 - `GET /api/v1/health`
 - `POST /api/v1/assessments/predict`, `GET /api/v1/assessments`, `GET /api/v1/assessments/{id}`
 - `PATCH /api/v1/assessments/{id}/notes`, `POST /api/v1/assessments/{id}/override`
 - `POST /api/v1/assessments/counterfactual`, `POST /api/v1/assessments/counterfactual/minimum`, `POST /api/v1/assessments/{id}/counterfactuals`
 - `GET /api/v1/assessments/{id}/pdf`, `GET /api/v1/assessments/{id}/fhir`
-- `POST /api/v1/batches/preview`, `POST /api/v1/batches/{batch_id}/run`
+- `POST /api/v1/batches/preview`, `GET /api/v1/batches`, `POST /api/v1/batches/{batch_id}/run`
 - `GET /api/v1/analytics/summary`, `GET /api/v1/notifications`, `POST /api/v1/notifications/{id}/read`, `GET /api/v1/audit-logs`
 - `GET /api/v1/export/csv`, `GET /api/v1/export/snapshot`, `POST /api/v1/database/reset`

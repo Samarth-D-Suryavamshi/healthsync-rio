@@ -2,15 +2,15 @@ services:
   postgres:
     image: postgres:16-alpine
     environment:
-      POSTGRES_USER: healthsync
-      POSTGRES_PASSWORD: healthsync
-      POSTGRES_DB: healthsync
+      POSTGRES_USER: CardioPrism
+      POSTGRES_PASSWORD: CardioPrism
+      POSTGRES_DB: CardioPrism
     ports:
       - "5432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U healthsync"]
+      test: ["CMD-SHELL", "pg_isready -U CardioPrism"]
       interval: 5s
       timeout: 5s
       retries: 5
@@ -20,7 +20,7 @@ services:
     ports:
       - "8000:8000"
     environment:
-      DATABASE_URL: postgresql+psycopg2://healthsync:healthsync@postgres:5432/healthsync
+      DATABASE_URL: postgresql+psycopg2://CardioPrism:CardioPrism@postgres:5432/CardioPrism
       AUTH_USERNAME: ${AUTH_USERNAME:-clinician}
       AUTH_PASSWORD: ${AUTH_PASSWORD:-HealthSync#2026}
     depends_on:
