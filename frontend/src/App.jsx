@@ -1,21 +1,25 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Activity,
   AlertTriangle,
   Bell,
   CheckCircle2,
+  ClipboardCheck,
   ClipboardList,
   Download,
+  Eye,
   FileSpreadsheet,
   LayoutDashboard,
   Lock,
   LogOut,
+  Moon,
+  Plus,
   PlusCircle,
+  Printer,
   RotateCcw,
   Save,
   Settings,
   ShieldAlert,
-  ShieldCheck,
+  Sun,
   Trash2,
 } from 'lucide-react';
 import { api, getToken, setToken } from './api/client';
@@ -40,6 +44,54 @@ const INITIAL_FORM = {
   EncounterType: 'Routine Health Maintenance',
 };
 
+function HealthSyncLogo({ size = 28 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 36 36" fill="none" aria-label="HealthSync Logo">
+      <defs>
+        <linearGradient id="hsLogoGrad" x1="0" y1="0" x2="36" y2="36" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#1A73E8" />
+          <stop offset="100%" stopColor="#4C6EF5" />
+        </linearGradient>
+      </defs>
+      <path
+        d="M18 3L6 8.2V17.4C6 25.1 11.1 32.1 18 34C24.9 32.1 30 25.1 30 17.4V8.2L18 3Z"
+        fill="url(#hsLogoGrad)"
+      />
+      <path
+        d="M10.5 18.5H14L16.2 13.5L19.4 23.2L21.8 18.5H25.5"
+        stroke="#FFFFFF"
+        strokeWidth="2.2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+function RiskGauge({ probability, tier }) {
+  const pct = Math.max(0, Math.min(100, (probability ?? 0) * 100));
+  const color = tier === 'Low' ? '#1E8E3E' : tier === 'Moderate' ? '#F9AB00' : '#D93025';
+  const r = 34;
+  const halfC = Math.PI * r;
+  const dash = (pct / 100) * halfC;
+  return (
+    <svg width="88" height="54" viewBox="0 0 88 54" aria-label={`Risk gauge ${pct.toFixed(1)}%`}>
+      <path d="M 10 46 A 34 34 0 0 1 78 46" fill="none" stroke="var(--md-border-light)" strokeWidth="8" strokeLinecap="round" />
+      <path
+        d="M 10 46 A 34 34 0 0 1 78 46"
+        fill="none"
+        stroke={color}
+        strokeWidth="8"
+        strokeLinecap="round"
+        strokeDasharray={`${dash} ${halfC}`}
+      />
+      <text x="44" y="43" textAnchor="middle" fontSize="11" fontWeight="700" fill="var(--md-text-primary)">
+        {pct.toFixed(0)}%
+      </text>
+    </svg>
+  );
+}
+
 function RiskBadge({ tier }) {
   const cls = tier === 'Low' ? 'badge-low' : tier === 'Moderate' ? 'badge-moderate' : 'badge-high';
   const Icon = tier === 'Low' ? CheckCircle2 : tier === 'Moderate' ? AlertTriangle : ShieldAlert;
@@ -52,13 +104,13 @@ function RiskBadge({ tier }) {
 
 function LongitudinalSparkline({ history }) {
   if (!history || history.length < 2) return null;
-  const pts = history.slice(-8);
-  const w = 380;
-  const h = 112;
+  const pts = history.slice(-30);
+  const w = 440;
+  const h = 128;
   const padL = 34;
   const padR = 16;
-  const padT = 14;
-  const padB = 22;
+  const padT = 16;
+  const padB = 24;
   const plotW = w - padL - padR;
   const plotH = h - padT - padB;
   const yFor = (prob) => padT + (1 - Math.max(0, Math.min(1, prob))) * plotH;
@@ -69,16 +121,21 @@ function LongitudinalSparkline({ history }) {
     y: yFor(p.prediction_probability),
     pct: (p.prediction_probability * 100).toFixed(1),
     label: p.created_at ? p.created_at.slice(5, 10) : `#${i + 1}`,
+    fullDate: p.created_at ? p.created_at.slice(0, 10) : `Visit ${i + 1}`,
   }));
 
   const poly = points.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
   const area = `${points[0].x.toFixed(1)},${(padT + plotH).toFixed(1)} ${poly} ${points[points.length - 1].x.toFixed(1)},${(padT + plotH).toFixed(1)}`;
   const y65 = yFor(0.65);
   const y20 = yFor(0.2);
+  const dense = pts.length > 10;
+  const tickIndices = dense
+    ? new Set([0, Math.floor((pts.length - 1) / 2), pts.length - 1])
+    : new Set(points.map((_, i) => i));
 
   return (
-    <div style={{ marginTop: 12, padding: 12, borderRadius: 10, background: 'var(--md-canvas)', border: '1px solid var(--md-border-light)' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+    <div style={{ marginTop: 12, padding: 14, borderRadius: 12, background: 'var(--md-surface-alt)', border: '1px solid var(--md-border-light)' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6, flexWrap: 'wrap', gap: 6 }}>
         <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--md-text-primary)' }}>
           Longitudinal Risk Trajectory ({pts.length} visits)
         </span>
@@ -87,39 +144,59 @@ function LongitudinalSparkline({ history }) {
         </span>
       </div>
       <svg viewBox={`0 0 ${w} ${h}`} style={{ width: '100%', height: 'auto', display: 'block' }}>
-        {/* Semantic risk-tier background bands */}
         <rect x={padL} y={padT} width={plotW} height={y65 - padT} fill="rgba(217, 48, 37, 0.06)" />
         <rect x={padL} y={y65} width={plotW} height={y20 - y65} fill="rgba(249, 171, 0, 0.07)" />
         <rect x={padL} y={y20} width={plotW} height={padT + plotH - y20} fill="rgba(30, 142, 62, 0.06)" />
 
-        {/* Threshold guide lines */}
         <line x1={padL} y1={y65} x2={padL + plotW} y2={y65} stroke="rgba(217, 48, 37, 0.35)" strokeDasharray="3 3" />
         <line x1={padL} y1={y20} x2={padL + plotW} y2={y20} stroke="rgba(30, 142, 62, 0.35)" strokeDasharray="3 3" />
         <text x={4} y={y65 + 3} fontSize="9" fill="#D93025">65%</text>
         <text x={4} y={y20 + 3} fontSize="9" fill="#1E8E3E">20%</text>
 
-        {/* Area + trajectory line */}
-        <polygon points={area} fill="rgba(26, 115, 232, 0.12)" />
+        <polygon points={area} fill="rgba(26, 115, 232, 0.14)" />
         <polyline fill="none" stroke="var(--md-primary)" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" points={poly} />
 
-        {/* Visit nodes + labels */}
         {points.map((p, i) => {
           const fill = p.prediction_probability > 0.65 ? '#D93025' : p.prediction_probability >= 0.2 ? '#B06000' : '#1E8E3E';
+          const showText = tickIndices.has(i);
           return (
             <g key={p.id || i}>
-              <circle cx={p.x} cy={p.y} r="4.2" fill="#FFFFFF" stroke={fill} strokeWidth="2" />
-              <text x={p.x} y={Math.max(10, p.y - 7)} textAnchor="middle" fontSize="9.5" fontWeight="600" fill="#202124">
-                {p.pct}%
-              </text>
-              <text x={p.x} y={h - 5} textAnchor="middle" fontSize="9" fill="#5F6368">
-                {p.label}
-              </text>
+              <circle cx={p.x} cy={p.y} r={dense ? 3.2 : 4.2} fill="var(--md-surface)" stroke={fill} strokeWidth="2">
+                <title>{`${p.fullDate}: ${p.pct}% (${p.risk_tier || ''} Risk)`}</title>
+              </circle>
+              {showText && (
+                <>
+                  <text x={p.x} y={Math.max(10, p.y - 7)} textAnchor="middle" fontSize="9.5" fontWeight="600" fill="var(--md-text-primary)">
+                    {p.pct}%
+                  </text>
+                  <text x={p.x} y={h - 5} textAnchor="middle" fontSize="9" fill="var(--md-text-secondary)">
+                    {p.label}
+                  </text>
+                </>
+              )}
             </g>
           );
         })}
       </svg>
     </div>
   );
+}
+
+function toBaseline(detail) {
+  return {
+    patient_ref: detail.patient_ref,
+    Age: detail.age,
+    Sex: detail.sex,
+    ChestPainType: detail.chest_pain_type,
+    RestingBP: detail.resting_bp,
+    Cholesterol: detail.cholesterol,
+    FastingBS: detail.fasting_bs,
+    RestingECG: detail.resting_ecg,
+    MaxHR: detail.max_hr,
+    ExerciseAngina: detail.exercise_angina,
+    Oldpeak: detail.oldpeak,
+    ST_Slope: detail.st_slope,
+  };
 }
 
 export default function App() {
@@ -135,6 +212,8 @@ export default function App() {
   const [notifications, setNotifications] = useState([]);
   const [auditLogs, setAuditLogs] = useState([]);
   const [showNotifDrawer, setShowNotifDrawer] = useState(false);
+  const notifDrawerRef = useRef(null);
+  const optionsRef = useRef(null);
   const [toasts, setToasts] = useState([]);
 
   // Assessment & Results state
@@ -162,9 +241,33 @@ export default function App() {
   const [notesText, setNotesText] = useState('');
   const [followUpActions, setFollowUpActions] = useState([]);
   const [showOverride, setShowOverride] = useState(false);
+  const [showOptions, setShowOptions] = useState(false);
   const [overrideReason, setOverrideReason] = useState('Borderline labs');
   const [overrideNote, setOverrideNote] = useState('');
   const [showResetModal, setShowResetModal] = useState(false);
+  const [notesSavedAt, setNotesSavedAt] = useState(null);
+  const [cpw, setCpw] = useState('');
+  const [npw, setNpw] = useState('');
+
+  // Care Plan two-step state
+  const [selectedPatient, setSelectedPatient] = useState(null);
+  const [selectedAssessment, setSelectedAssessment] = useState(null);
+  const [carePlanCfOverrides, setCarePlanCfOverrides] = useState({ Cholesterol: 246, RestingBP: 138, MaxHR: 142, Oldpeak: 1.4, FastingBS: 0 });
+  const [carePlanCfResult, setCarePlanCfResult] = useState(null);
+  const [carePlanLoading, setCarePlanLoading] = useState(false);
+
+  // Personalised Care Plan, Theme, PDF Preview & Batch History state
+  const [theme, setTheme] = useState(() => localStorage.getItem('healthsync_theme') || 'light');
+  const [followUpWindow, setFollowUpWindow] = useState('2 weeks');
+  const [customActionInput, setCustomActionInput] = useState('');
+  const [carePlanTargets, setCarePlanTargets] = useState({
+    target_bp: '<130/80 mmHg',
+    target_chol: '<200 mg/dL',
+    activity_goal: '150 min/wk moderate cardio',
+    guidance: ['DASH / Mediterranean Diet'],
+  });
+  const [batches, setBatches] = useState([]);
+  const [pdfPreviewUrl, setPdfPreviewUrl] = useState(null);
 
   const pushToast = (msg) => {
     const id = Date.now() + Math.random();
@@ -172,24 +275,44 @@ export default function App() {
     setTimeout(() => setToasts((prev) => prev.filter((t) => t.id !== id)), 4000);
   };
 
+  const downloadAuditCsv = () => {
+    const header = 'id,action,target_ref,details,created_at\n';
+    const body = auditLogs.map((l) => `${l.id},${l.action},${l.target_ref || ''},"${(l.details || '').replace(/"/g, '""')}",${l.created_at}`).join('\n');
+    const blob = new Blob([header + body], { type: 'text/csv' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'healthsync_audit_logs.csv';
+    a.click();
+    URL.revokeObjectURL(url);
+    pushToast('Audit log exported');
+  };
+
   const loadWorkspace = async () => {
     try {
-      const [h, s, list, notifs, logs] = await Promise.all([
+      const [h, s, list, notifs, logs, batchList] = await Promise.all([
         api.health(),
         api.summary(),
         api.listAssessments(),
         api.notifications(),
         api.getAuditLogs(),
+        api.listBatches(),
       ]);
       setHealth(h);
       setSummary(s);
       setAssessments(list);
       setNotifications(notifs);
       setAuditLogs(logs);
+      setBatches(batchList);
     } catch (e) {
       if (e.message === 'SESSION_EXPIRED') setAuthed(false);
     }
   };
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', theme);
+    localStorage.setItem('healthsync_theme', theme);
+  }, [theme]);
 
   useEffect(() => {
     if (authed) loadWorkspace();
@@ -198,19 +321,50 @@ export default function App() {
   useEffect(() => {
     const onKey = (e) => {
       if (!authed) return;
+      const inInput = ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName);
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setScreen((prev) => (prev === 'dashboard' ? 'history' : 'dashboard'));
-      } else if (
-        e.key.toLowerCase() === 'n' &&
-        !['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)
-      ) {
+      } else if (!inInput && e.key.toLowerCase() === 'n') {
         setScreen('assess');
+      } else if (!inInput && screen === 'careplan' && selectedAssessment && e.key.toLowerCase() === 'p') {
+        e.preventDefault();
+        window.print();
+      } else if (!inInput && screen === 'careplan' && selectedAssessment && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        api.updateNotes(selectedAssessment.id, notesText, followUpActions, followUpWindow, carePlanTargets).then(() => {
+          setNotesSavedAt(new Date().toLocaleString());
+          pushToast('Care plan saved');
+        });
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [authed]);
+  }, [authed, screen, selectedAssessment, notesText, followUpActions, followUpWindow, carePlanTargets]);
+
+  useEffect(() => {
+    if (!showNotifDrawer && !showOptions) return;
+    const handleClickOutside = (e) => {
+      if (notifDrawerRef.current && !notifDrawerRef.current.contains(e.target)) {
+        setShowNotifDrawer(false);
+      }
+      if (optionsRef.current && !optionsRef.current.contains(e.target)) {
+        setShowOptions(false);
+      }
+    };
+    const handleKey = (e) => {
+      if (e.key === 'Escape') {
+        setShowNotifDrawer(false);
+        setShowOptions(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    document.addEventListener('keydown', handleKey);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('keydown', handleKey);
+    };
+  }, [showNotifDrawer, showOptions]);
 
   const liveBmi = useMemo(() => {
     if (form.Height_cm > 0 && form.Weight_kg > 0) {
@@ -228,6 +382,25 @@ export default function App() {
     });
     return Math.max(0, score);
   }, [form]);
+
+  const latestAssessmentByPatient = useMemo(() => {
+    const latest = new Map();
+    for (const a of assessments) {
+      const current = latest.get(a.patient_ref);
+      if (!current || (a.id ?? 0) > (current.id ?? 0)) latest.set(a.patient_ref, a);
+    }
+    return Array.from(latest.entries())
+      .map(([patient_ref, assessment]) => ({ patient_ref, assessment }))
+      .sort((a, b) => String(b.assessment.created_at || '').localeCompare(String(a.assessment.created_at || '')));
+  }, [assessments]);
+
+  const carePlanBaseline = useMemo(() => {
+    if (!selectedAssessment) return null;
+    return {
+      ...toBaseline(selectedAssessment),
+      Cholesterol: selectedAssessment.cholesterol > 0 ? selectedAssessment.cholesterol : 237,
+    };
+  }, [selectedAssessment]);
 
   const handleLogin = async (e) => {
     e.preventDefault();
@@ -340,12 +513,75 @@ export default function App() {
     }
   };
 
+  const loadDetailIntoResults = (detail) => {
+    setActiveResult(detail);
+    setActiveBaseline(toBaseline(detail));
+    setCfOverrides({
+      Cholesterol: detail.cholesterol > 0 ? detail.cholesterol : 237,
+      RestingBP: detail.resting_bp,
+      MaxHR: detail.max_hr,
+      Oldpeak: detail.oldpeak,
+      FastingBS: detail.fasting_bs,
+    });
+    setCfResult(null);
+    setNotesText(detail.clinician_notes || '');
+    setFollowUpActions(detail.follow_up_actions || []);
+    setFollowUpWindow(detail.follow_up_window || '2 weeks');
+    setCarePlanTargets({
+      target_bp: detail.care_plan?.target_bp || '<130/80 mmHg',
+      target_chol: detail.care_plan?.target_chol || '<200 mg/dL',
+      activity_goal: detail.care_plan?.activity_goal || '150 min/wk moderate cardio',
+      guidance: detail.care_plan?.guidance || ['DASH / Mediterranean Diet'],
+    });
+  };
+
+  const openCarePlanAssessment = async (id, patientRef) => {
+    setCarePlanLoading(true);
+    try {
+      const detail = await api.getAssessment(id);
+      setSelectedPatient(detail.patient_ref || patientRef);
+      setSelectedAssessment(detail);
+      loadDetailIntoResults(detail);
+      setCarePlanCfOverrides({
+        Cholesterol: detail.cholesterol > 0 ? detail.cholesterol : 237,
+        RestingBP: detail.resting_bp,
+        MaxHR: detail.max_hr,
+        Oldpeak: detail.oldpeak,
+        FastingBS: detail.fasting_bs,
+      });
+      setCarePlanCfResult(null);
+    } catch (err) {
+      pushToast(err.message);
+      setSelectedAssessment(null);
+      setSelectedPatient(null);
+    } finally {
+      setCarePlanLoading(false);
+    }
+  };
+
+  const handleCarePlanCounterfactual = async (nextOverrides) => {
+    setCarePlanCfOverrides(nextOverrides);
+    if (!carePlanBaseline) return;
+    try {
+      const res = await api.counterfactual(carePlanBaseline, nextOverrides);
+      setCarePlanCfResult(res);
+    } catch (err) {
+      pushToast(err.message);
+    }
+  };
+
+  const resetCarePlanSelection = () => {
+    setSelectedPatient(null);
+    setSelectedAssessment(null);
+    setCarePlanCfResult(null);
+  };
+
   if (!authed) {
     return (
-      <div style={{ minHeight: '100vh', display: 'grid', placeItems: 'center', background: 'var(--md-canvas)' }}>
-        <form className="card" style={{ width: 380 }} onSubmit={handleLogin}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 12 }}>
-            <ShieldCheck size={24} color="#1A73E8" />
+      <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16, background: 'var(--md-canvas)' }}>
+        <form className="card" style={{ width: '100%', maxWidth: 380 }} onSubmit={handleLogin}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 12 }}>
+            <HealthSyncLogo size={32} />
             <div>
               <div style={{ fontSize: 18, fontWeight: 600 }}>HealthSync</div>
               <div style={{ fontSize: 12, color: 'var(--md-text-secondary)' }}>Clinical Decision Support</div>
@@ -387,9 +623,12 @@ export default function App() {
   return (
     <div className="app-shell">
       <aside className="sidebar">
-        <div className="brand">
-          <div className="brand-title">HealthSync</div>
-          <div className="brand-sub">CVD Risk Engine v2.0</div>
+        <div className="brand" style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <HealthSyncLogo size={28} />
+          <div>
+            <div className="brand-title">HealthSync</div>
+            <div className="brand-sub">CVD Risk Engine v2.0</div>
+          </div>
         </div>
         <button className={`nav-item ${screen === 'dashboard' ? 'active' : ''}`} onClick={() => setScreen('dashboard')}>
           <LayoutDashboard size={18} /> Dashboard
@@ -400,13 +639,20 @@ export default function App() {
         <button className={`nav-item ${screen === 'history' ? 'active' : ''}`} onClick={() => setScreen('history')}>
           <ClipboardList size={18} /> History &amp; Trends
         </button>
+        <button className={`nav-item ${screen === 'careplan' ? 'active' : ''}`} onClick={() => setScreen('careplan')}>
+          <ClipboardCheck size={18} /> Care Plan
+        </button>
         <button className={`nav-item ${screen === 'settings' ? 'active' : ''}`} onClick={() => setScreen('settings')}>
           <Settings size={18} /> Model &amp; Settings
         </button>
         <div style={{ marginTop: 'auto', padding: '12px 8px' }}>
           <div style={{ fontSize: 11, color: 'var(--md-text-secondary)', padding: '0 14px 8px' }}>
-            Shortcuts: Ctrl+K (Switch) · N (New)
+            Ctrl+K Switch · N New · P Print · S Save
           </div>
+          <button className="nav-item" onClick={() => setTheme((t) => (t === 'light' ? 'dark' : 'light'))}>
+            {theme === 'light' ? <Moon size={18} /> : <Sun size={18} />}
+            {theme === 'light' ? 'Dark Theme' : 'Light Theme'}
+          </button>
           <button className="nav-item" onClick={handleLogout}>
             <LogOut size={18} /> Sign Out
           </button>
@@ -423,12 +669,6 @@ export default function App() {
             {screen === 'settings' && 'Model Information & Governance'}
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, position: 'relative' }}>
-            <span className="badge" style={{ background: '#F1F3F4', color: 'var(--md-text-secondary)' }}>
-              0 External Calls • Local Postgres
-            </span>
-            <span className={`badge ${health?.model_loaded ? 'badge-low' : 'badge-high'}`}>
-              <Activity size={13} /> {health?.model_loaded ? 'Model v2.0 Ready' : 'Model Offline'}
-            </span>
             <button
               className="btn btn-outlined"
               onClick={() => setShowNotifDrawer(!showNotifDrawer)}
@@ -444,6 +684,7 @@ export default function App() {
             {showNotifDrawer && (
               <div
                 className="card"
+                ref={notifDrawerRef}
                 style={{
                   position: 'absolute',
                   top: 48,
@@ -528,80 +769,115 @@ export default function App() {
                 </div>
               </div>
 
-              <div className="grid-2" style={{ marginBottom: 20 }}>
-                <div className="card">
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
-                    <h3 style={{ margin: 0, fontSize: 15 }}>Risk Tier Distribution</h3>
-                    <button
-                      className="btn btn-outlined"
-                      style={{ padding: '5px 10px', fontSize: 12 }}
-                      onClick={() => {
-                        setInputMode('batch');
-                        setScreen('assess');
-                      }}
-                    >
-                      <FileSpreadsheet size={14} /> Upload Batch CSV/XLSX
-                    </button>
-                  </div>
-                  {(() => {
-                    const low = summary?.low_risk_count ?? 0;
-                    const mod = summary?.moderate_risk_count ?? 0;
-                    const high = summary?.high_risk_count ?? 0;
-                    const total = Math.max(1, low + mod + high);
-                    const c = 2 * Math.PI * 42;
-                    const lowLen = (low / total) * c;
-                    const modLen = (mod / total) * c;
-                    const highLen = (high / total) * c;
-                    return (
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 24 }}>
-                        <svg width="110" height="110" viewBox="0 0 110 110">
-                          <circle cx="55" cy="55" r="42" fill="none" stroke="#F1F3F4" strokeWidth="14" />
-                          <circle cx="55" cy="55" r="42" fill="none" stroke="var(--md-low)" strokeWidth="14" strokeDasharray={`${lowLen} ${c}`} transform="rotate(-90 55 55)" />
-                          <circle cx="55" cy="55" r="42" fill="none" stroke="var(--md-moderate)" strokeWidth="14" strokeDasharray={`${modLen} ${c}`} strokeDashoffset={-lowLen} transform="rotate(-90 55 55)" />
-                          <circle cx="55" cy="55" r="42" fill="none" stroke="var(--md-high)" strokeWidth="14" strokeDasharray={`${highLen} ${c}`} strokeDashoffset={-(lowLen + modLen)} transform="rotate(-90 55 55)" />
-                        </svg>
-                        <div style={{ fontSize: 13, display: 'flex', flexDirection: 'column', gap: 8 }}>
-                          <div><span className="badge badge-low">Low (&lt;20%)</span> <b className="tabular-nums">{low}</b></div>
-                          <div><span className="badge badge-moderate">Moderate (20–65%)</span> <b className="tabular-nums">{mod}</b></div>
-                          <div><span className="badge badge-high">High (&gt;65%)</span> <b className="tabular-nums">{high}</b></div>
+              <div className="grid-2" style={{ marginBottom: 20, alignItems: 'stretch' }}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 20, minWidth: 0 }}>
+                  <div className="card">
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
+                      <h3 style={{ margin: 0, fontSize: 15 }}>Risk Tier Distribution</h3>
+                      <button
+                        className="btn btn-outlined"
+                        style={{ padding: '5px 10px', fontSize: 12 }}
+                        onClick={() => {
+                          setInputMode('batch');
+                          setScreen('assess');
+                        }}
+                      >
+                        <FileSpreadsheet size={14} /> Upload Batch CSV/XLSX
+                      </button>
+                    </div>
+                    {(() => {
+                      const low = summary?.low_risk_count ?? 0;
+                      const mod = summary?.moderate_risk_count ?? 0;
+                      const high = summary?.high_risk_count ?? 0;
+                      const total = Math.max(1, low + mod + high);
+                      const c = 2 * Math.PI * 42;
+                      const lowLen = (low / total) * c;
+                      const modLen = (mod / total) * c;
+                      const highLen = (high / total) * c;
+                      return (
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 24 }}>
+                          <svg width="110" height="110" viewBox="0 0 110 110">
+                            <circle cx="55" cy="55" r="42" fill="none" stroke="#F1F3F4" strokeWidth="14" />
+                            <circle cx="55" cy="55" r="42" fill="none" stroke="var(--md-low)" strokeWidth="14" strokeDasharray={`${lowLen} ${c}`} transform="rotate(-90 55 55)" />
+                            <circle cx="55" cy="55" r="42" fill="none" stroke="var(--md-moderate)" strokeWidth="14" strokeDasharray={`${modLen} ${c}`} strokeDashoffset={-lowLen} transform="rotate(-90 55 55)" />
+                            <circle cx="55" cy="55" r="42" fill="none" stroke="var(--md-high)" strokeWidth="14" strokeDasharray={`${highLen} ${c}`} strokeDashoffset={-(lowLen + modLen)} transform="rotate(-90 55 55)" />
+                          </svg>
+                          <div style={{ fontSize: 13, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                            <div><span className="badge badge-low">Low (&lt;20%)</span> <b className="tabular-nums">{low}</b></div>
+                            <div><span className="badge badge-moderate">Moderate (20–65%)</span> <b className="tabular-nums">{mod}</b></div>
+                            <div><span className="badge badge-high">High (&gt;65%)</span> <b className="tabular-nums">{high}</b></div>
+                          </div>
                         </div>
+                      );
+                    })()}
+                  </div>
+                  <div className="card">
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+                      <h3 style={{ margin: 0, fontSize: 15 }}>Population Insights</h3>
+                    </div>
+                    <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                      <div style={{ flex: 1, padding: 12, background: '#F1F3F4', borderRadius: 8, border: '1px solid var(--md-border-light)' }}>
+                        <div style={{ fontSize: 11, color: 'var(--md-text-secondary)', marginBottom: 4 }}>Average Risk (all assessments)</div>
+                        <div className="tabular-nums" style={{ fontSize: 20, fontWeight: 700 }}>{((summary?.average_risk_probability ?? 0) * 100).toFixed(1)}%</div>
                       </div>
-                    );
-                  })()}
+                      <div style={{ flex: 1, padding: 12, background: '#F1F3F4', borderRadius: 8, border: '1px solid var(--md-border-light)' }}>
+                        <div style={{ fontSize: 11, color: 'var(--md-text-secondary)', marginBottom: 4 }}>High-Risk Share</div>
+                        <div className="tabular-nums" style={{ fontSize: 20, fontWeight: 700, color: 'var(--md-high)' }}>{((summary?.high_risk_count ?? 0) / Math.max(1, (summary?.total_assessments ?? 1)) * 100).toFixed(1)}%</div>
+                      </div>
+                      <div style={{ flex: 1, padding: 12, background: '#F1F3F4', borderRadius: 8, border: '1px solid var(--md-border-light)' }}>
+                        <div style={{ fontSize: 11, color: 'var(--md-text-secondary)', marginBottom: 4 }}>Median Risk</div>
+                        <div className="tabular-nums" style={{ fontSize: 20, fontWeight: 700 }}>{((summary?.median_risk_probability ?? 0) * 100).toFixed(1)}%</div>
+                      </div>
+                    </div>
+                    <div style={{ marginTop: 12, fontSize: 12, color: 'var(--md-text-secondary)' }}>
+                      {(summary?.high_risk_count ?? 0) > 0 ? (
+                        <>
+                          <span style={{ color: 'var(--md-high)', fontWeight: 600 }}>
+                            {summary.high_risk_count}
+                          </span>{' '}
+                          assessment(s) in the High (&gt;65%) tier require clinician review.
+                        </>
+                      ) : (
+                        'All assessed patients are currently below the High-risk threshold.'
+                      )}
+                    </div>
+                  </div>
                 </div>
-                <div className="card">
+                <div className="card" style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
                     <h3 style={{ margin: 0, fontSize: 15 }}>Recent Assessments</h3>
                     <button className="btn btn-outlined" onClick={() => setScreen('history')}>
                       View All
                     </button>
                   </div>
-                  <table>
-                    <thead>
-                      <tr>
-                        <th>Patient Ref</th>
-                        <th>Age / Sex</th>
-                        <th>P(CVD)</th>
-                        <th>Risk Tier</th>
-                        <th>Action</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {assessments.slice(0, 6).map((a) => (
-                        <tr key={a.id}>
-                          <td className="tabular-nums">{a.patient_ref}</td>
-                          <td className="tabular-nums">{a.age} yrs / {a.sex}</td>
-                          <td className="tabular-nums">{(a.prediction_probability * 100).toFixed(1)}%</td>
-                          <td><RiskBadge tier={a.risk_tier} /></td>
-                          <td>
-                            <button className="btn btn-outlined" style={{ padding: '4px 10px', fontSize: 12 }} onClick={() => openAssessmentDetail(a.id)}>
-                              Inspect
-                            </button>
-                          </td>
+                  <div style={{ flex: 1, overflow: 'auto' }}>
+                    <table style={{ minWidth: 560 }}>
+                      <thead>
+                        <tr>
+                          <th>Patient Ref</th>
+                          <th>Age / Sex</th>
+                          <th>P(CVD)</th>
+                          <th>Risk Tier</th>
+                          <th>Action</th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                      </thead>
+                      <tbody>
+                        {assessments.slice(0, 6).map((a) => (
+                          <tr key={a.id}>
+                            <td className="tabular-nums">{a.patient_ref}</td>
+                            <td className="tabular-nums">{a.age} yrs / {a.sex}</td>
+                            <td className="tabular-nums">{(a.prediction_probability * 100).toFixed(1)}%</td>
+                            <td><RiskBadge tier={a.risk_tier} /></td>
+                            <td>
+                              <button className="btn btn-outlined" style={{ padding: '4px 10px', fontSize: 12 }} onClick={() => openAssessmentDetail(a.id)}>
+                                Inspect
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
                 </div>
               </div>
             </>
@@ -918,53 +1194,167 @@ export default function App() {
                       Patient Ref: <b className="tabular-nums">{activeResult.patient_ref}</b>
                       {activeResult.bmi && <span> · BMI {activeResult.bmi} kg/m²</span>}
                     </div>
-                    <div className="tabular-nums" style={{ fontSize: 36, fontWeight: 700, margin: '6px 0' }}>
-                      {(activeResult.prediction_probability * 100).toFixed(1)}%
-                      {activeResult.sensitivity_band != null && (
-                        <span style={{ fontSize: 14, fontWeight: 500, color: 'var(--md-text-secondary)', marginLeft: 8 }}>
-                          ± {(activeResult.sensitivity_band * 100).toFixed(1)}%
-                        </span>
-                      )}
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 16, margin: '6px 0' }}>
+                      <div className="tabular-nums" style={{ fontSize: 36, fontWeight: 700 }}>
+                        {(activeResult.prediction_probability * 100).toFixed(1)}%
+                        {activeResult.sensitivity_band != null && (
+                          <span style={{ fontSize: 14, fontWeight: 500, color: 'var(--md-text-secondary)', marginLeft: 8 }}>
+                            ± {(activeResult.sensitivity_band * 100).toFixed(1)}%
+                          </span>
+                        )}
+                      </div>
+                      <RiskGauge probability={activeResult.prediction_probability} tier={activeResult.risk_tier} />
                     </div>
-                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-                      <RiskBadge tier={activeResult.risk_tier} />
-                      {activeResult.cholesterol === 0 && (
-                        <span className="badge badge-moderate">Cholesterol Imputed</span>
-                      )}
-                      {activeResult.ood_flags?.length > 0 && (
-                        <span className="badge badge-moderate" title={activeResult.ood_flags.join('; ')}>
-                          <AlertTriangle size={12} /> Outside Training Distribution
-                        </span>
-                      )}
-                      {activeResult.longitudinal_delta != null && (
-                        <span className="badge" style={{ background: '#F1F3F4', color: 'var(--md-text-primary)' }}>
-                          {activeResult.longitudinal_delta > 0 ? '↑' : '↓'} {Math.abs(activeResult.longitudinal_delta)}% vs. {activeResult.previous_date}
-                        </span>
-                      )}
-                    </div>
+                      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                        <RiskBadge tier={activeResult.risk_tier} />
+                        {activeResult.cholesterol === 0 && (
+                          <span className="badge badge-moderate" title="Cholesterol Imputed (median 237 mg/dL used because value was missing/0)">
+                            Cholesterol Imputed
+                          </span>
+                        )}
+                        {activeResult.ood_flags?.length > 0 && (
+                          <span className="badge badge-moderate" title={activeResult.ood_flags.join('; ')}>
+                            <AlertTriangle size={12} /> Outside Training Distribution
+                          </span>
+                        )}
+                        {activeResult.longitudinal_delta != null && (
+                          <span className="badge" style={{ background: '#F1F3F4', color: 'var(--md-text-primary)' }}>
+                            {activeResult.longitudinal_delta > 0 ? '↑' : '↓'} {Math.abs(activeResult.longitudinal_delta)}% vs. {activeResult.previous_date}
+                          </span>
+                        )}
+                        <div style={{ position: 'relative', display: 'inline-flex', alignItems: 'center', gap: 6, marginLeft: 6 }}>
+                          <button
+                            className="btn btn-outlined"
+                            style={{ padding: '4px 10px', fontSize: 12 }}
+                            onClick={() => setShowOptions((prev) => !prev)}
+                          >
+                            Options
+                          </button>
+                          {showOptions && (
+                            <div
+                              ref={optionsRef}
+                              style={{
+                                position: 'absolute',
+                                top: 30,
+                                right: 0,
+                                background: '#FFFFFF',
+                                border: '1px solid var(--md-border)',
+                                borderRadius: 8,
+                                boxShadow: 'var(--md-shadow)',
+                                zIndex: 60,
+                                minWidth: 200,
+                                padding: '6px 0',
+                                animation: 'fadeSlideIn 0.18s cubic-bezier(0.2, 0, 0, 1)',
+                              }}
+                            >
+                              <button
+                                className="btn btn-primary"
+                                style={{
+                                  width: '100%',
+                                  padding: '8px 12px',
+                                  textAlign: 'left',
+                                  fontSize: 12,
+                                  border: 'none',
+                                  background: 'transparent',
+                                  color: 'var(--md-primary)',
+                                  borderBottom: '1px solid var(--md-border-light)',
+                                }}
+                                onClick={async () => {
+                                  setShowOptions(false);
+                                  try {
+                                    const url = await api.fetchPdfBlobUrl(activeResult.id);
+                                    setPdfPreviewUrl(url);
+                                  } catch (err) {
+                                    pushToast(err.message);
+                                  }
+                                }}
+                              >
+                                <Eye size={14} style={{ marginRight: 6 }} /> Preview 1-Page PDF
+                              </button>
+                              <button
+                                className="btn btn-primary"
+                                style={{
+                                  width: '100%',
+                                  padding: '8px 12px',
+                                  textAlign: 'left',
+                                  fontSize: 12,
+                                  border: 'none',
+                                  background: 'transparent',
+                                  color: 'var(--md-primary)',
+                                  borderBottom: '1px solid var(--md-border-light)',
+                                }}
+                                onClick={() => {
+                                  api.downloadPdf(activeResult.id, activeResult.patient_ref);
+                                  setShowOptions(false);
+                                }}
+                              >
+                                <Download size={14} style={{ marginRight: 6 }} /> Export 1-Page PDF
+                              </button>
+                              <button
+                                className="btn btn-primary"
+                                style={{
+                                  width: '100%',
+                                  padding: '8px 12px',
+                                  textAlign: 'left',
+                                  fontSize: 12,
+                                  border: 'none',
+                                  background: 'transparent',
+                                  color: 'var(--md-primary)',
+                                  borderBottom: '1px solid var(--md-border-light)',
+                                }}
+                                onClick={() => {
+                                  const top2 = (activeResult.attributions || []).slice(0, 2).map((a) => a.feature_name).join(', ');
+                                  const brief = `HealthSync Brief | ${activeResult.patient_ref} | ${activeResult.risk_tier} Risk (${(activeResult.prediction_probability * 100).toFixed(1)}%)\nTop Drivers: ${top2}\nModel: ${activeResult.model_version} | Completeness: ${activeResult.data_completeness}%`;
+                                  navigator.clipboard?.writeText(brief);
+                                  pushToast('Clinical note copied');
+                                  setShowOptions(false);
+                                }}
+                              >
+                                <Save size={14} style={{ marginRight: 6 }} /> Copy Note
+                              </button>
+                              <button
+                                className="btn btn-primary"
+                                style={{
+                                  width: '100%',
+                                  padding: '8px 12px',
+                                  textAlign: 'left',
+                                  fontSize: 12,
+                                  border: 'none',
+                                  background: 'transparent',
+                                  color: 'var(--md-primary)',
+                                  borderBottom: '1px solid var(--md-border-light)',
+                                }}
+                                onClick={() => {
+                                  setShowOptions(false);
+                                  setShowOverride(true);
+                                }}
+                              >
+                                <ShieldAlert size={14} style={{ marginRight: 6 }} /> Flag / Disagree
+                              </button>
+                              <button
+                                className="btn btn-primary"
+                                style={{
+                                  width: '100%',
+                                  padding: '8px 12px',
+                                  textAlign: 'left',
+                                  fontSize: 12,
+                                  border: 'none',
+                                  background: 'transparent',
+                                  color: 'var(--md-primary)',
+                                }}
+                                onClick={() => {
+                                  api.downloadFhir(activeResult.id, activeResult.patient_ref);
+                                  setShowOptions(false);
+                                }}
+                              >
+                                FHIR R4
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      </div>
                   </div>
-                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                    <button className="btn btn-primary" onClick={() => api.downloadPdf(activeResult.id, activeResult.patient_ref)}>
-                      <Download size={16} /> Export 1-Page PDF
-                    </button>
-                    <button
-                      className="btn btn-outlined"
-                      onClick={() => {
-                        const top2 = (activeResult.attributions || []).slice(0, 2).map((a) => a.feature_name).join(', ');
-                        const brief = `HealthSync Brief | ${activeResult.patient_ref} | ${activeResult.risk_tier} Risk (${(activeResult.prediction_probability * 100).toFixed(1)}%)\nTop Drivers: ${top2}\nModel: ${activeResult.model_version} | Completeness: ${activeResult.data_completeness}%`;
-                        navigator.clipboard?.writeText(brief);
-                        pushToast('Clinical note copied');
-                      }}
-                    >
-                      Copy Note
-                    </button>
-                    <button className="btn btn-outlined" onClick={() => setShowOverride(!showOverride)}>
-                      Flag / Disagree
-                    </button>
-                    <button className="btn btn-outlined" onClick={() => api.downloadFhir(activeResult.id, activeResult.patient_ref)}>
-                      FHIR R4
-                    </button>
-                  </div>
+
                 </div>
 
                 <p style={{ fontSize: 13, color: 'var(--md-text-secondary)', marginTop: 14 }}>
@@ -1038,8 +1428,6 @@ export default function App() {
                 {(() => {
                   const sourceAttrs = cfResult?.attributions || activeResult.attributions || [];
                   const nonZero = sourceAttrs.filter((a) => Math.abs(a.attribution_value) >= 0.0005);
-                  const riskDrivers = nonZero.filter((a) => a.attribution_value > 0).slice(0, 4);
-                  const protective = nonZero.filter((a) => a.attribution_value < 0).slice(0, 4);
                   const maxAbs = Math.max(0.01, ...nonZero.slice(0, 8).map((a) => Math.abs(a.attribution_value)));
                   const formatName = (name) =>
                     name
@@ -1052,39 +1440,6 @@ export default function App() {
 
                   return (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                      <div className="grid-2" style={{ gap: 10 }}>
-                        <div style={{ padding: 10, borderRadius: 8, background: 'var(--md-high-tint)', border: '1px solid #FAD2CF' }}>
-                          <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--md-high)', marginBottom: 6 }}>
-                            Risk-Elevating Drivers
-                          </div>
-                          {riskDrivers.length === 0 ? (
-                            <div style={{ fontSize: 12, color: 'var(--md-text-secondary)' }}>No significant upward drivers</div>
-                          ) : (
-                            riskDrivers.map((a) => (
-                              <div key={a.feature_name} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, marginBottom: 3 }}>
-                                <span>{formatName(a.feature_name)}</span>
-                                <b className="tabular-nums" style={{ color: 'var(--md-high)' }}>+{a.attribution_value.toFixed(3)}</b>
-                              </div>
-                            ))
-                          )}
-                        </div>
-                        <div style={{ padding: 10, borderRadius: 8, background: 'var(--md-low-tint)', border: '1px solid #CEEAD6' }}>
-                          <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--md-low)', marginBottom: 6 }}>
-                            Protective Factors
-                          </div>
-                          {protective.length === 0 ? (
-                            <div style={{ fontSize: 12, color: 'var(--md-text-secondary)' }}>No significant protective drivers</div>
-                          ) : (
-                            protective.map((a) => (
-                              <div key={a.feature_name} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, marginBottom: 3 }}>
-                                <span>{formatName(a.feature_name)}</span>
-                                <b className="tabular-nums" style={{ color: 'var(--md-low)' }}>{a.attribution_value.toFixed(3)}</b>
-                              </div>
-                            ))
-                          )}
-                        </div>
-                      </div>
-
                       {nonZero.slice(0, 6).map((a) => {
                         const pct = Math.min(100, (Math.abs(a.attribution_value) / maxAbs) * 100);
                         const isPos = a.attribution_value > 0;
@@ -1197,44 +1552,28 @@ export default function App() {
                   </div>
                 )}
 
-                <hr style={{ border: 'none', borderTop: '1px solid var(--md-border-light)', margin: '20px 0' }} />
-                <h4 style={{ margin: '0 0 8px' }}>Clinician Follow-Up Notes &amp; Care Plan</h4>
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 10 }}>
-                  {['Order Lipid Panel', 'Schedule Stress ECG', 'Lifestyle Counseling', 'Cardiology Referral'].map((act) => {
-                    const checked = followUpActions.includes(act);
-                    return (
-                      <label key={act} style={{ fontSize: 12, display: 'flex', alignItems: 'center', gap: 4, cursor: 'pointer' }}>
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          onChange={() =>
-                            setFollowUpActions((prev) =>
-                              checked ? prev.filter((x) => x !== act) : [...prev, act]
-                            )
-                          }
-                        />
-                        {act}
-                      </label>
-                    );
-                  })}
                 </div>
-                <textarea
-                  rows={3}
-                  value={notesText}
-                  onChange={(e) => setNotesText(e.target.value)}
-                  placeholder="Enter clinical observations or follow-up plan..."
-                  style={{ width: '100%', padding: 10, borderRadius: 8, border: '1px solid var(--md-border)', fontFamily: 'inherit', fontSize: 13, marginBottom: 10 }}
-                />
-                <button
-                  className="btn btn-primary"
-                  onClick={async () => {
-                    await api.updateNotes(activeResult.id, notesText, followUpActions);
-                    pushToast('Clinician notes saved');
-                  }}
-                >
-                  Save Notes
-                </button>
-              </div>
+                <hr style={{ border: 'none', borderTop: '1px solid var(--md-border-light)', margin: '20px 0' }} />
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                  <div>
+                    <div style={{ fontSize: 12, color: 'var(--md-text-secondary)', marginBottom: 6 }}>Clinician Follow-Up Notes &amp; Care Plan</div>
+                    <div style={{ fontSize: 13, color: 'var(--md-text-primary)' }}>
+                      {notesText || 'No notes recorded yet.'}
+                    </div>
+                    <div style={{ fontSize: 11, color: 'var(--md-text-secondary)', marginTop: 4 }}>
+                      Actions: {followUpActions.length ? followUpActions.join(', ') : 'None'}
+                    </div>
+                  </div>
+                  <button
+                    className="btn btn-primary"
+                    onClick={async () => {
+                      await openCarePlanAssessment(activeResult.id, activeResult.patient_ref);
+                      setScreen('careplan');
+                    }}
+                  >
+                    View Care Plan →
+                  </button>
+                </div>
               </div>
             </div>
           )}
@@ -1298,17 +1637,27 @@ export default function App() {
           )}
 
           {screen === 'settings' && (
-            <div className="grid-2">
-              <div className="card">
-                <h3 style={{ marginTop: 0 }}>Model &amp; Data Governance</h3>
-                <p style={{ fontSize: 13, color: 'var(--md-text-secondary)' }}>
-                  Active Engine: <b>{health?.model_version}</b> | Encoded Features: <b>{health?.features_count}</b> |
-                  Calibration Temperature (T): <b>{health?.temperature}</b>
+            <>
+              <div className="grid-2">
+                <div className="card">
+                  <h3 style={{ marginTop: 0 }}>Model &amp; Data Governance</h3>
+                <p style={{ fontSize: 13, color: 'var(--md-text-secondary)', marginBottom: 10 }}>
+                  Active Engine: <b>{health?.model_version}</b> &nbsp;|&nbsp; Encoded Features: <b>{health?.features_count}</b> &nbsp;|&nbsp; Calibration Temperature (T): <b>{health?.temperature}</b>
                 </p>
+                <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 14 }}>
+                  {[['Mean CV Accuracy', health?.training_metrics?.mean_cv_accuracy], ['AUC-ROC', health?.training_metrics?.auc_roc], ['PR-AUC', health?.training_metrics?.pr_auc], ['Brier Score', health?.training_metrics?.brier_score], ['Sensitivity', health?.training_metrics?.sensitivity], ['Specificity', health?.training_metrics?.specificity]].map(([label, val]) => (
+                    <div key={label} style={{ padding: '8px 12px', background: '#F1F3F4', borderRadius: 8, fontSize: 12, border: '1px solid var(--md-border-light)' }}>
+                      <div style={{ fontSize: 11, color: 'var(--md-text-secondary)', marginBottom: 2 }}>{label}</div>
+                      <div className="tabular-nums" style={{ fontSize: 14, fontWeight: 600 }}>{val != null ? (typeof val === 'number' ? (val * 100).toFixed(1) + '%' : val) : '—'}</div>
+                    </div>
+                  ))}
+                  <div style={{ padding: '8px 12px', background: '#F1F3F4', borderRadius: 8, fontSize: 12, border: '1px solid var(--md-border-light)' }}>
+                    <div style={{ fontSize: 11, color: 'var(--md-text-secondary)', marginBottom: 2 }}>Dataset Size</div>
+                    <div className="tabular-nums" style={{ fontSize: 14, fontWeight: 600 }}>{health?.training_metrics?.dataset_size ?? 918}</div>
+                  </div>
+                </div>
                 <p style={{ fontSize: 13, color: 'var(--md-text-secondary)' }}>
-                  Stratified 5-Fold CV Mean Accuracy:{' '}
-                  <b>{((health?.training_metrics?.mean_cv_accuracy ?? 0) * 100).toFixed(2)}%</b> (n=
-                  {health?.training_metrics?.dataset_size ?? 918}, UCI + Kaggle Heart Failure cohorts)
+                  Stratified 5-Fold CV on UCI + Kaggle Heart Failure cohorts (n={health?.training_metrics?.dataset_size ?? 918}, 21 encoded features).
                 </p>
                 <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginTop: 16 }}>
                   <button className="btn btn-outlined" onClick={() => api.downloadCsv()}>
@@ -1324,6 +1673,65 @@ export default function App() {
               </div>
 
               <div className="card">
+                <h3 style={{ marginTop: 0 }}>Security &amp; Access</h3>
+                <p style={{ fontSize: 13, color: 'var(--md-text-secondary)', marginBottom: 12 }}>
+                  Single-user clinician session. Change your workstation password below; the token is stored in
+                  localStorage and expires after 8 hours.
+                </p>
+                <div style={{ marginBottom: 12 }}>
+                  <label style={{ fontSize: 12, fontWeight: 500, color: 'var(--md-text-secondary)', display: 'block', marginBottom: 6 }}>Current Password</label>
+                  <input
+                    type="password"
+                    value={cpw}
+                    onChange={(e) => setCpw(e.target.value)}
+                    placeholder="••••••••"
+                    style={{ width: '100%', padding: '9px 12px', border: '1px solid var(--md-border)', borderRadius: 6, fontSize: 13 }}
+                  />
+                </div>
+                <div style={{ marginBottom: 16 }}>
+                  <label style={{ fontSize: 12, fontWeight: 500, color: 'var(--md-text-secondary)', display: 'block', marginBottom: 6 }}>New Password</label>
+                  <input
+                    type="password"
+                    value={npw}
+                    onChange={(e) => setNpw(e.target.value)}
+                    placeholder="••••••••"
+                    style={{ width: '100%', padding: '9px 12px', border: '1px solid var(--md-border)', borderRadius: 6, fontSize: 13 }}
+                  />
+                </div>
+                <button
+                  className="btn btn-primary"
+                  style={{ width: '100%' }}
+                  onClick={async () => {
+                    try {
+                      await api.changePassword(cpw, npw);
+                      setCpw(''); setNpw('');
+                      pushToast('Password updated');
+                    } catch (err) {
+                      pushToast(`Password change failed: ${err.message}`);
+                    }
+                  }}
+                >
+                  Change Password
+                </button>
+                <div style={{ marginTop: 14, paddingTop: 12, borderTop: '1px solid var(--md-border-light)', display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                  <button className="btn btn-outlined" onClick={downloadAuditCsv}>
+                    <Download size={14} style={{ marginRight: 4 }} /> Export Audit CSV
+                  </button>
+                  <button
+                    className="btn btn-outlined"
+                    style={{ color: 'var(--md-high)', borderColor: 'var(--md-high)' }}
+                    onClick={() => {
+                      setToken(null);
+                      setAuthed(false);
+                      pushToast('Session cleared — sign in again');
+                    }}
+                  >
+                    <LogOut size={14} style={{ marginRight: 4 }} /> Clear Session
+                  </button>
+                </div>
+              </div>
+            </div>
+              <div className="card" style={{ marginTop: '20px' }}>
                 <h3 style={{ marginTop: 0 }}>Audit Trail Log</h3>
                 <table>
                   <thead>
@@ -1344,13 +1752,427 @@ export default function App() {
                   </tbody>
                 </table>
               </div>
-            </div>
+              <div className="card" style={{ marginTop: '20px' }}>
+                <h3 style={{ marginTop: 0 }}>Batch Ingestion Job History</h3>
+                {batches.length === 0 ? (
+                  <div style={{ fontSize: 13, color: 'var(--md-text-secondary)' }}>No batch jobs executed yet.</div>
+                ) : (
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Job ID</th>
+                        <th>Filename</th>
+                        <th>Status</th>
+                        <th>Processed / Total</th>
+                        <th>Created</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {batches.map((b) => (
+                        <tr key={b.id}>
+                          <td className="tabular-nums">#{b.id}</td>
+                          <td>{b.filename}</td>
+                          <td><span className={`badge ${b.status === 'completed' ? 'badge-low' : 'badge-moderate'}`}>{b.status}</span></td>
+                          <td className="tabular-nums">{b.processed_records} / {b.total_records}</td>
+                          <td className="tabular-nums">{b.created_at?.slice(0, 16)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+              </div>
+            </>
           )}
+
+          {screen === 'careplan' &&
+            (selectedPatient === null ? (
+              <div className="card" style={{ maxWidth: 720, margin: '0 auto' }}>
+                <div style={{ marginBottom: 16 }}>
+                  <h3 style={{ margin: 0, fontSize: 18 }}>Care Plan — Select Patient</h3>
+                  <p style={{ fontSize: 13, color: 'var(--md-text-secondary)', margin: '6px 0 0' }}>
+                    Choose a patient to load their most recent assessment and build a care plan. Each patient is listed once, at their latest visit.
+                  </p>
+                </div>
+                {latestAssessmentByPatient.length === 0 ? (
+                  <div style={{ padding: 24, textAlign: 'center', color: 'var(--md-text-secondary)', fontSize: 13 }}>
+                    No assessments available. Run a New Assessment first.
+                  </div>
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                    {latestAssessmentByPatient.map(({ patient_ref, assessment }) => (
+                      <button
+                        key={patient_ref}
+                        type="button"
+                        onClick={() => openCarePlanAssessment(assessment.id, patient_ref)}
+                        style={{
+                          width: '100%',
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          gap: 12,
+                          padding: '12px 14px',
+                          textAlign: 'left',
+                          background: 'var(--md-surface)',
+                          border: '1px solid var(--md-border)',
+                          borderRadius: 8,
+                          cursor: 'pointer',
+                          fontFamily: 'inherit',
+                          transition: 'border-color 0.18s ease, background 0.18s ease, transform 0.12s ease',
+                        }}
+                        onMouseEnter={(e) => { e.currentTarget.style.borderColor = 'var(--md-primary)'; e.currentTarget.style.background = 'var(--md-primary-tint)'; }}
+                        onMouseLeave={(e) => { e.currentTarget.style.borderColor = 'var(--md-border)'; e.currentTarget.style.background = 'var(--md-surface)'; }}
+                        onFocus={(e) => { e.currentTarget.style.borderColor = 'var(--md-primary)'; e.currentTarget.style.background = 'var(--md-primary-tint)'; }}
+                        onBlur={(e) => { e.currentTarget.style.borderColor = 'var(--md-border)'; e.currentTarget.style.background = 'var(--md-surface)'; }}
+                      >
+                        <div>
+                          <div style={{ fontSize: 14, fontWeight: 600 }}>
+                            <b className="tabular-nums">{patient_ref}</b>
+                          </div>
+                          <div style={{ fontSize: 12, color: 'var(--md-text-secondary)', marginTop: 2 }}>
+                            Latest visit: {assessment.created_at ? new Date(assessment.created_at).toLocaleString() : 'N/A'} · #{assessment.id}
+                          </div>
+                        </div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                          <span className="tabular-nums" style={{ fontSize: 16, fontWeight: 700 }}>
+                            {(assessment.prediction_probability * 100).toFixed(1)}%
+                          </span>
+                          <RiskBadge tier={assessment.risk_tier} />
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ) : selectedAssessment ? (
+              <div className="card" style={{ maxWidth: 860, margin: '0 auto' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 16, flexWrap: 'wrap', gap: 10 }}>
+                  <div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
+                      <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--md-text-secondary)' }}>Patient Ref</span>
+                      <b className="tabular-nums">{selectedAssessment.patient_ref}</b>
+                    </div>
+                    <div style={{ fontSize: 20, fontWeight: 700 }}>
+                      {(selectedAssessment.prediction_probability * 100).toFixed(1)}% CVD Risk{' '}
+                      <RiskBadge tier={selectedAssessment.risk_tier} style={{ marginLeft: 8, fontSize: 12, padding: '2px 8px' }} />
+                    </div>
+                    <div style={{ fontSize: 12, color: 'var(--md-text-secondary)', marginTop: 4 }}>
+                      Assessment #{selectedAssessment.id} &nbsp;·&nbsp; {selectedAssessment.created_at?.slice(0, 16) || 'N/A'} UTC
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }} className="no-print">
+                    <button className="btn btn-outlined" onClick={() => window.print()}>
+                      <Printer size={14} style={{ marginRight: 4 }} /> Print Care Plan
+                    </button>
+                    <button className="btn btn-outlined" onClick={resetCarePlanSelection}>
+                      Change Patient
+                    </button>
+                    <button
+                      className="btn btn-primary"
+                      onClick={() => {
+                        loadDetailIntoResults(selectedAssessment);
+                        setScreen('results');
+                      }}
+                    >
+                      <RotateCcw size={14} style={{ marginRight: 4 }} /> Back to Results
+                    </button>
+                  </div>
+                </div>
+
+                <div style={{ marginBottom: 18, padding: 14, borderRadius: 12, background: 'var(--md-surface-alt)', border: '1px solid var(--md-border-light)' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 12 }}>
+                    <div style={{ fontSize: 13, fontWeight: 600 }}>Personalised Follow-Up Checklist ({followUpActions.length} selected)</div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <label style={{ fontSize: 12, color: 'var(--md-text-secondary)' }}>Follow-Up Window:</label>
+                      <select
+                        value={followUpWindow}
+                        onChange={(e) => setFollowUpWindow(e.target.value)}
+                        style={{ padding: '5px 10px', borderRadius: 8, border: '1px solid var(--md-border)', background: 'var(--md-surface)', color: 'var(--md-text-primary)', fontSize: 12 }}
+                      >
+                        <option value="Within 48 hours">Within 48 hours</option>
+                        <option value="2 weeks">2 weeks</option>
+                        <option value="1 month">1 month</option>
+                        <option value="3 months">3 months</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, marginBottom: 12 }}>
+                    {Array.from(new Set(['Order Lipid Panel', 'Schedule Stress ECG', 'Lifestyle Counseling', 'Cardiology Referral', ...followUpActions])).map((act) => {
+                      const checked = followUpActions.includes(act);
+                      return (
+                        <label
+                          key={act}
+                          style={{
+                            fontSize: 12,
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 6,
+                            cursor: 'pointer',
+                            padding: '6px 10px',
+                            borderRadius: 20,
+                            border: `1px solid ${checked ? 'var(--md-primary)' : 'var(--md-border)'}`,
+                            background: checked ? 'var(--md-primary-tint)' : 'var(--md-surface)',
+                          }}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() =>
+                              setFollowUpActions((prev) =>
+                                checked ? prev.filter((x) => x !== act) : [...prev, act]
+                              )
+                            }
+                            style={{ accentColor: 'var(--md-primary)' }}
+                          />
+                          {act}
+                        </label>
+                      );
+                    })}
+                  </div>
+                  <div className="no-print" style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                    <input
+                      placeholder="Add custom order or follow-up action..."
+                      value={customActionInput}
+                      onChange={(e) => setCustomActionInput(e.target.value)}
+                      style={{ flex: '1 1 220px', padding: '7px 10px', borderRadius: 8, border: '1px solid var(--md-border)', background: 'var(--md-surface)', color: 'var(--md-text-primary)', fontSize: 12 }}
+                    />
+                    <button
+                      type="button"
+                      className="btn btn-outlined"
+                      style={{ padding: '6px 12px', fontSize: 12 }}
+                      onClick={() => {
+                        const item = customActionInput.trim();
+                        if (!item) return;
+                        if (!followUpActions.includes(item)) setFollowUpActions((prev) => [...prev, item]);
+                        setCustomActionInput('');
+                      }}
+                    >
+                      <Plus size={14} /> Add Action
+                    </button>
+                  </div>
+                </div>
+
+                <div style={{ marginBottom: 18, padding: 14, borderRadius: 12, background: 'var(--md-surface-alt)', border: '1px solid var(--md-border-light)' }}>
+                  <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 10 }}>Personalised Clinical Goals &amp; Guidance</div>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, marginBottom: 12 }}>
+                    <div className="form-group" style={{ flex: '1 1 180px' }}>
+                      <label>Target Blood Pressure</label>
+                      <input
+                        value={carePlanTargets.target_bp}
+                        onChange={(e) => setCarePlanTargets({ ...carePlanTargets, target_bp: e.target.value })}
+                      />
+                    </div>
+                    <div className="form-group" style={{ flex: '1 1 180px' }}>
+                      <label>Target Cholesterol</label>
+                      <input
+                        value={carePlanTargets.target_chol}
+                        onChange={(e) => setCarePlanTargets({ ...carePlanTargets, target_chol: e.target.value })}
+                      />
+                    </div>
+                    <div className="form-group" style={{ flex: '1 1 200px' }}>
+                      <label>Weekly Activity Goal</label>
+                      <input
+                        value={carePlanTargets.activity_goal}
+                        onChange={(e) => setCarePlanTargets({ ...carePlanTargets, activity_goal: e.target.value })}
+                      />
+                    </div>
+                  </div>
+                  <div style={{ fontSize: 12, fontWeight: 500, color: 'var(--md-text-secondary)', marginBottom: 6 }}>
+                    Lifestyle &amp; Medication Guidance
+                  </div>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                    {['DASH / Mediterranean Diet', 'Statin Therapy Review', 'Antihypertensive Titration', 'Smoking Cessation Support', 'Home BP Monitoring'].map((g) => {
+                      const active = (carePlanTargets.guidance || []).includes(g);
+                      return (
+                        <button
+                          key={g}
+                          type="button"
+                          className={`btn ${active ? 'btn-primary' : 'btn-outlined'}`}
+                          style={{ padding: '5px 10px', fontSize: 11, borderRadius: 16 }}
+                          onClick={() =>
+                            setCarePlanTargets((prev) => ({
+                              ...prev,
+                              guidance: active
+                                ? (prev.guidance || []).filter((x) => x !== g)
+                                : [...(prev.guidance || []), g],
+                            }))
+                          }
+                        >
+                          {g}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div style={{ marginBottom: 18 }} className="no-print">
+                  <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 10 }}>What-If Counterfactual Simulator</div>
+                  <p style={{ fontSize: 12, color: 'var(--md-text-secondary)', margin: '0 0 12px' }}>
+                    Adjust modifiable clinical targets to see the simulated before → after probability and risk tier. Age &amp; Sex remain locked.
+                  </p>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '12px 20px' }}>
+                    <div className="form-group" style={{ flex: '1 1 240px' }}>
+                      <label>
+                        Cholesterol: {carePlanCfOverrides.Cholesterol === 0 ? '0 (Missing / Imputed 237 mg/dL)' : `${carePlanCfOverrides.Cholesterol} mg/dL`}
+                      </label>
+                      <input
+                        type="range"
+                        min="100"
+                        max={Math.max(400, Number(carePlanCfOverrides.Cholesterol) || 237)}
+                        value={carePlanCfOverrides.Cholesterol === 0 ? 237 : carePlanCfOverrides.Cholesterol}
+                        onChange={(e) => handleCarePlanCounterfactual({ ...carePlanCfOverrides, Cholesterol: Number(e.target.value) })}
+                      />
+                    </div>
+                    <div className="form-group" style={{ flex: '1 1 240px' }}>
+                      <label>Resting BP: {carePlanCfOverrides.RestingBP} mmHg</label>
+                      <input
+                        type="range"
+                        min="50"
+                        max="250"
+                        value={carePlanCfOverrides.RestingBP}
+                        onChange={(e) => handleCarePlanCounterfactual({ ...carePlanCfOverrides, RestingBP: Number(e.target.value) })}
+                      />
+                    </div>
+                    <div className="form-group" style={{ flex: '1 1 240px' }}>
+                      <label>Max HR: {carePlanCfOverrides.MaxHR} bpm</label>
+                      <input
+                        type="range"
+                        min="60"
+                        max="220"
+                        value={carePlanCfOverrides.MaxHR}
+                        onChange={(e) => handleCarePlanCounterfactual({ ...carePlanCfOverrides, MaxHR: Number(e.target.value) })}
+                      />
+                    </div>
+                    <div className="form-group" style={{ flex: '1 1 240px' }}>
+                      <label>Oldpeak: {carePlanCfOverrides.Oldpeak}</label>
+                      <input
+                        type="range"
+                        step="0.1"
+                        min="-2"
+                        max="10"
+                        value={carePlanCfOverrides.Oldpeak}
+                        onChange={(e) => handleCarePlanCounterfactual({ ...carePlanCfOverrides, Oldpeak: Number(e.target.value) })}
+                      />
+                    </div>
+                    <div className="form-group" style={{ flex: '1 1 240px' }}>
+                      <label>Fasting BS (&gt;120 mg/dL)</label>
+                      <select
+                        value={carePlanCfOverrides.FastingBS}
+                        onChange={(e) => handleCarePlanCounterfactual({ ...carePlanCfOverrides, FastingBS: Number(e.target.value) })}
+                      >
+                        <option value={0}>0 (Normal)</option>
+                        <option value={1}>1 (Elevated)</option>
+                      </select>
+                    </div>
+                  </div>
+                  {carePlanCfResult ? (
+                    <div style={{ marginTop: 12, padding: 14, background: 'var(--md-canvas)', borderRadius: 8, border: '1px solid var(--md-border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+                      <div>
+                        <div style={{ fontSize: 12, color: 'var(--md-text-secondary)' }}>
+                          Before → After: {(selectedAssessment.prediction_probability * 100).toFixed(1)}% → {(carePlanCfResult.simulated_probability * 100).toFixed(1)}%
+                        </div>
+                        <div className="tabular-nums" style={{ fontSize: 26, fontWeight: 700, margin: '4px 0' }}>
+                          {(carePlanCfResult.simulated_probability * 100).toFixed(1)}%
+                        </div>
+                        <RiskBadge tier={carePlanCfResult.simulated_tier} />
+                      </div>
+                      <button
+                        className="btn btn-primary"
+                        onClick={async () => {
+                          await api.saveCounterfactual(selectedAssessment.id, {
+                            modified_features: carePlanCfOverrides,
+                            simulated_probability: carePlanCfResult.simulated_probability,
+                            simulated_tier: carePlanCfResult.simulated_tier,
+                          });
+                          pushToast('Scenario saved');
+                          loadWorkspace();
+                        }}
+                      >
+                        <Save size={15} /> Save Scenario
+                      </button>
+                    </div>
+                  ) : (
+                    <div style={{ marginTop: 12, fontSize: 12, color: 'var(--md-text-secondary)' }}>Move a slider to run a simulation.</div>
+                  )}
+                </div>
+
+                <div style={{ marginBottom: 18 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8, flexWrap: 'wrap', gap: 8 }}>
+                    <div style={{ fontSize: 13, fontWeight: 600 }}>Clinical Notes</div>
+                    <div className="no-print" style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                      {[
+                        { label: '+ Lipid Follow-Up', text: 'Repeat fasting lipid panel and review statin adherence.' },
+                        { label: '+ BP Monitoring', text: 'Home blood pressure log twice daily; target <130/80 mmHg.' },
+                        { label: '+ Stress Eval', text: 'Schedule exercise stress ECG to evaluate exertional ST response.' },
+                      ].map((tpl) => (
+                        <button
+                          key={tpl.label}
+                          type="button"
+                          className="btn btn-outlined"
+                          style={{ padding: '4px 8px', fontSize: 11 }}
+                          onClick={() => setNotesText((prev) => (prev ? `${prev}\n${tpl.text}` : tpl.text))}
+                        >
+                          {tpl.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <textarea
+                    rows={5}
+                    value={notesText}
+                    onChange={(e) => setNotesText(e.target.value)}
+                    placeholder="Enter clinical observations, recommendations, and follow-up plan..."
+                    style={{ width: '100%', padding: 12, borderRadius: 8, border: '1px solid var(--md-border)', background: 'var(--md-surface)', color: 'var(--md-text-primary)', fontFamily: 'inherit', fontSize: 13 }}
+                  />
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 8 }}>
+                    <div style={{ fontSize: 11, color: 'var(--md-text-secondary)' }}>
+                      {notesSavedAt ? `Last saved: ${notesSavedAt}` : 'Not yet saved'} · {notesText.length}/2000
+                    </div>
+                    <button
+                      className="btn btn-primary no-print"
+                      onClick={async () => {
+                        await api.updateNotes(selectedAssessment.id, notesText, followUpActions, followUpWindow, carePlanTargets);
+                        setNotesSavedAt(new Date().toLocaleString());
+                        pushToast('Care plan saved');
+                        loadWorkspace();
+                      }}
+                    >
+                      <Save size={14} style={{ marginRight: 4 }} /> Save Care Plan
+                    </button>
+                  </div>
+                </div>
+
+                <div style={{ marginBottom: 18 }}>
+                  <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 10 }}>Longitudinal History</div>
+                  <LongitudinalSparkline history={selectedAssessment.longitudinal_history} />
+                  {(!selectedAssessment.longitudinal_history || selectedAssessment.longitudinal_history.length < 2) && (
+                    <div style={{ fontSize: 12, color: 'var(--md-text-secondary)', marginTop: 8 }}>
+                      Only one visit on file for this patient — longitudinal history becomes available after the next assessment.
+                    </div>
+                  )}
+                </div>
+
+                <div style={{ padding: 12, background: 'var(--md-primary-tint)', borderRadius: 8, border: '1px solid #D2E3FC', fontSize: 12, color: '#174EA6' }}>
+                  <div style={{ fontWeight: 600, marginBottom: 4 }}>Clinical Decision Support — Not a Diagnostic Tool</div>
+                  HealthSync provides risk estimates and decision support only. Final diagnosis and treatment decisions
+                  must be made by a qualified healthcare professional based on full clinical evaluation.
+                </div>
+              </div>
+            ) : (
+              <div className="card" style={{ maxWidth: 560, margin: '0 auto', textAlign: 'center', paddingTop: 60 }}>
+                <div style={{ fontSize: 13, color: 'var(--md-text-secondary)', marginBottom: 12 }}>
+                  {carePlanLoading ? 'Loading selected assessment...' : 'No assessment selected.'}
+                </div>
+                <button className="btn btn-primary" onClick={resetCarePlanSelection}>
+                  Choose Another Patient
+                </button>
+              </div>
+            ))}
         </main>
-      </div>
+
+              </div>
 
       {showResetModal && (
-        <div className="modal-backdrop">
+<div className="modal-backdrop">
           <div className="card" style={{ width: 400 }}>
             <h3 style={{ marginTop: 0, color: 'var(--md-high)' }}>Clear Local Database?</h3>
             <p style={{ fontSize: 13, color: 'var(--md-text-secondary)' }}>
@@ -1371,6 +2193,33 @@ export default function App() {
                 Confirm Clear
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {pdfPreviewUrl && (
+        <div className="modal-backdrop">
+          <div className="card" style={{ width: '90vw', maxWidth: 820, height: '85vh', display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <h3 style={{ margin: 0 }}>1-Page Clinical Report Preview</h3>
+              <div style={{ display: 'flex', gap: 8 }}>
+                {activeResult && (
+                  <button className="btn btn-primary" onClick={() => api.downloadPdf(activeResult.id, activeResult.patient_ref)}>
+                    <Download size={15} /> Download PDF
+                  </button>
+                )}
+                <button
+                  className="btn btn-outlined"
+                  onClick={() => {
+                    URL.revokeObjectURL(pdfPreviewUrl);
+                    setPdfPreviewUrl(null);
+                  }}
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+            <iframe title="PDF Preview" src={pdfPreviewUrl} style={{ flex: 1, width: '100%', border: '1px solid var(--md-border)', borderRadius: 8 }} />
           </div>
         </div>
       )}

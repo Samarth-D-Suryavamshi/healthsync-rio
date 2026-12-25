@@ -29,6 +29,7 @@ from app.schemas.assessment import (
     AssessmentNotesUpdate,
     CounterfactualRequest,
     CounterfactualSaveRequest,
+    ChangePasswordRequest,
     LoginRequest,
     OverrideRequest,
     TokenResponse,
@@ -54,6 +55,20 @@ def login(payload: LoginRequest):
         )
     token = create_access_token(payload.username)
     return TokenResponse(access_token=token, username=payload.username)
+
+
+@router.post("/auth/change-password")
+def change_password(
+    payload: ChangePasswordRequest,
+    current_user: str = Depends(get_current_user),
+):
+    if not verify_credentials(current_user, payload.current_password):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Current password is incorrect",
+        )
+    settings.AUTH_PASSWORD = payload.new_password
+    return {"status": "password_updated"}
 
 
 @router.get("/auth/me")
@@ -471,6 +486,8 @@ def get_assessment(
             "clinical_summary": r.clinical_summary,
             "clinician_notes": r.clinician_notes or "",
             "follow_up_actions": json.loads(r.follow_up_actions or "[]"),
+            "follow_up_window": r.follow_up_window or "2 weeks",
+            "care_plan": json.loads(r.care_plan_json or "{}"),
             "longitudinal_delta": longitudinal_delta,
             "previous_date": prev.created_at.strftime("%Y-%m-%d") if prev else None,
             "longitudinal_diff": longitudinal_diff,
@@ -526,11 +543,22 @@ def update_assessment_notes(
         raise HTTPException(status_code=404, detail="Assessment not found")
     r.clinician_notes = payload.clinician_notes
     r.follow_up_actions = json.dumps(payload.follow_up_actions)
+    r.follow_up_window = payload.follow_up_window
+    r.care_plan_json = json.dumps(payload.care_plan)
+    db.add(
+        DBAuditLog(
+            action="CARE_PLAN_UPDATED",
+            target_ref=r.patient_ref,
+            details=f"Window: {payload.follow_up_window or '2 weeks'} | {len(payload.follow_up_actions)} actions",
+        )
+    )
     db.commit()
     return {
         "id": r.id,
         "clinician_notes": r.clinician_notes,
         "follow_up_actions": payload.follow_up_actions,
+        "follow_up_window": r.follow_up_window or "2 weeks",
+        "care_plan": payload.care_plan,
     }
 
 
@@ -671,6 +699,28 @@ def run_batch(
 
     return sanitize_for_json(
         {"batch_id": batch.id, "status": batch.status, "processed_records": len(results), "results": results}
+    )
+
+
+@router.get("/batches")
+def list_batches(
+    db: Session = Depends(get_db),
+    _: str = Depends(get_current_user),
+):
+    rows = db.query(DBBatchJob).order_by(desc(DBBatchJob.created_at)).limit(20).all()
+    return sanitize_for_json(
+        [
+            {
+                "id": b.id,
+                "filename": b.filename,
+                "status": b.status,
+                "total_records": b.total_records,
+                "valid_records": b.valid_records,
+                "processed_records": b.processed_records,
+                "created_at": b.created_at.isoformat(),
+            }
+            for b in rows
+        ]
     )
 
 

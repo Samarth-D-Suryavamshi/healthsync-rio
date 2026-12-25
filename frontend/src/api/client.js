@@ -97,13 +97,21 @@ export const api = {
     a.click();
     URL.revokeObjectURL(url);
   },
-  async updateNotes(id, clinician_notes, follow_up_actions) {
+  async updateNotes(id, clinician_notes, follow_up_actions, follow_up_window = '2 weeks', care_plan = {}) {
     return (
       await request(`/assessments/${id}/notes`, {
         method: 'PATCH',
-        body: JSON.stringify({ clinician_notes, follow_up_actions }),
+        body: JSON.stringify({ clinician_notes, follow_up_actions, follow_up_window, care_plan }),
       })
     ).json();
+  },
+  async fetchPdfBlobUrl(id) {
+    const res = await request(`/assessments/${id}/pdf`);
+    const blob = await res.blob();
+    return URL.createObjectURL(blob);
+  },
+  async listBatches() {
+    return (await request('/batches')).json();
   },
   async downloadFhir(id, patientRef) {
     const res = await request(`/assessments/${id}/fhir`);
@@ -155,5 +163,13 @@ export const api = {
   },
   async resetDatabase() {
     return (await request('/database/reset', { method: 'POST' })).json();
+  },
+  async changePassword(current_password, new_password) {
+    return (
+      await request('/auth/change-password', {
+        method: 'POST',
+        body: JSON.stringify({ current_password, new_password }),
+      })
+    ).json();
   },
 };

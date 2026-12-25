@@ -91,6 +91,28 @@ def generate_assessment_pdf(assessment: DBAssessment, attributions: List[DBAsses
     elements.append(attr_table)
     elements.append(Spacer(1, 12))
 
+    if assessment.follow_up_actions or assessment.follow_up_window or assessment.care_plan_json:
+        import json as _json
+        elements.append(Paragraph("<b>Personalised Care Plan</b>", styles["Heading3"]))
+        actions = _json.loads(assessment.follow_up_actions or "[]")
+        cp = _json.loads(assessment.care_plan_json or "{}")
+        if assessment.follow_up_window:
+            elements.append(Paragraph(f"<b>Follow-Up Window:</b> {assessment.follow_up_window}", styles["Normal"]))
+        if actions:
+            elements.append(Paragraph(f"<b>Action Checklist:</b> {', '.join(actions)}", styles["Normal"]))
+        targets = []
+        if cp.get("target_bp"):
+            targets.append(f"Target BP: {cp['target_bp']}")
+        if cp.get("target_chol"):
+            targets.append(f"Target Cholesterol: {cp['target_chol']}")
+        if cp.get("activity_goal"):
+            targets.append(f"Activity: {cp['activity_goal']}")
+        if targets:
+            elements.append(Paragraph(f"<b>Clinical Goals:</b> {' | '.join(targets)}", styles["Normal"]))
+        if cp.get("guidance"):
+            elements.append(Paragraph(f"<b>Lifestyle &amp; Medication Guidance:</b> {', '.join(cp['guidance'])}", styles["Normal"]))
+        elements.append(Spacer(1, 8))
+
     if assessment.clinician_notes:
         elements.append(Paragraph("<b>Clinician Follow-Up Notes</b>", styles["Heading3"]))
         elements.append(Paragraph(assessment.clinician_notes, styles["Normal"]))

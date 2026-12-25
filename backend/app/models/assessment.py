@@ -57,6 +57,8 @@ class DBAssessment(Base):
     clinical_summary = Column(Text, nullable=True)
     clinician_notes = Column(Text, nullable=True)
     follow_up_actions = Column(Text, nullable=True)
+    follow_up_window = Column(String(64), nullable=True)
+    care_plan_json = Column(Text, nullable=True)
     input_source = Column(String(32), default="Manual")
     created_at = Column(DateTime(timezone=True), default=utcnow)
     batch_id = Column(Integer, ForeignKey("batch_jobs.id"), nullable=True)

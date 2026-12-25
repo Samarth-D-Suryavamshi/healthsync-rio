@@ -133,14 +133,21 @@ def test_full_end_to_end_clinical_workflow():
         )
         assert saved_sc.status_code == 201
 
-        # Editable clinician notes & care plan
+        # Editable clinician notes & personalised care plan
         notes = client.patch(
             f"/api/v1/assessments/{aid}/notes",
-            json={"clinician_notes": "Follow up in 4 weeks", "follow_up_actions": ["Order Lipid Panel"]},
+            json={
+                "clinician_notes": "Follow up in 4 weeks",
+                "follow_up_actions": ["Order Lipid Panel", "Home BP Log"],
+                "follow_up_window": "1 month",
+                "care_plan": {"target_bp": "<130/80 mmHg", "guidance": ["DASH / Mediterranean Diet"]},
+            },
             headers=headers,
         )
         assert notes.status_code == 200
         assert notes.json()["clinician_notes"] == "Follow up in 4 weeks"
+        assert notes.json()["follow_up_window"] == "1 month"
+        assert notes.json()["care_plan"]["target_bp"] == "<130/80 mmHg"
 
         # Flag / Disagree override audit
         ov = client.post(
@@ -187,6 +194,10 @@ def test_full_end_to_end_clinical_workflow():
         run = client.post(f"/api/v1/batches/{prev_json['batch_id']}/run", headers=headers)
         assert run.status_code == 200
         assert run.json()["processed_records"] == 1
+
+        batches_list = client.get("/api/v1/batches", headers=headers)
+        assert batches_list.status_code == 200
+        assert len(batches_list.json()) >= 1
 
         # Analytics summary, notifications, audit logs, CSV & snapshot zip
         summary = client.get("/api/v1/analytics/summary", headers=headers).json()

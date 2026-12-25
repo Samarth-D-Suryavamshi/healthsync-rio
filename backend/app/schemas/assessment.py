@@ -13,6 +13,11 @@ class TokenResponse(BaseModel):
     username: str
 
 
+class ChangePasswordRequest(BaseModel):
+    current_password: str = Field(..., min_length=1)
+    new_password: str = Field(..., min_length=6)
+
+
 class AssessmentInput(BaseModel):
     patient_ref: str = Field(..., min_length=1, max_length=64, description="Anonymized Patient Reference ID")
     Age: int = Field(..., ge=1, le=120)
@@ -53,6 +58,8 @@ class CounterfactualRequest(BaseModel):
 class AssessmentNotesUpdate(BaseModel):
     clinician_notes: str = Field(default="", max_length=2000)
     follow_up_actions: List[str] = Field(default_factory=list)
+    follow_up_window: Optional[str] = Field(default=None, max_length=64)
+    care_plan: Dict[str, Any] = Field(default_factory=dict)
 
 
 class OverrideRequest(BaseModel):

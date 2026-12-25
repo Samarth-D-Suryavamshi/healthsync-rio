@@ -11,8 +11,9 @@ Explainable cardiovascular disease (CVD) risk assessment platform built around a
 - **Calibrated Deep Learning Engine**: Residual MLP (`ResMLP`) with SiLU activations, BatchNorm, Dropout, Scikit-learn `preprocessor.pkl`, and out-of-fold Temperature Scaling (`calibration_temp.json`).
 - **Real-Time Native Explainability**: Single-pass vectorized `tf.GradientTape` Integrated Gradients (<50ms), sensitivity / noise tolerance band (`±5 mmHg` BP / `±15 mg/dL` cholesterol), and Out-of-Distribution (OOD) cohort guardrails.
 - **Interactive "What-If" Counterfactual Simulator**: Padlocked `Age` & `Sex`, modifiable clinical sliders (`Cholesterol`, `RestingBP`, `MaxHR`, `Oldpeak`, `FastingBS`), one-click **Find Minimum Change to Drop Tier**, and persistent **Save Scenario**.
-- **Clinical Workflow & Governance**: Single-user JWT authentication, one-click **Flag / Disagree** override audit log, editable clinician follow-up notes & care plan, pre-visit 3-line **Copy Note**, inline longitudinal sparkline + missing-data-aware diff, and in-app notifications.
+- **Clinical Workflow & Governance**: Single-user JWT authentication, one-click **Flag / Disagree** override audit log, editable clinician follow-up notes & care plan (now a dedicated Care Plan screen with print support), pre-visit 3-line **Copy Note**, inline longitudinal sparkline + missing-data-aware diff, and in-app notifications (drawer closes on click-outside / Escape).
 - **Batch Ingestion & Clinical Exports**: CSV/XLSX/JSON batch upload with column alias auto-mapping, preview table, **Needs Review First** / **All Records** triage tabs, ReportLab 1-page PDF export, HL7 FHIR R4 `RiskAssessment` JSON export, and Snapshot `.zip` export.
+- **Model & Security Governance**: Model metrics cards plus a Security panel (change password, export audit CSV, clear session) in Model & Settings.
 
 ---
 

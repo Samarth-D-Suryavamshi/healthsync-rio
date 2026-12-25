@@ -3,6 +3,7 @@ from pathlib import Path
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
+from sqlalchemy import text
 
 from app.api.v1.router import router as api_v1_router
 from app.core.config import settings
@@ -14,6 +15,16 @@ from app.services.seed import seed_initial_data
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     Base.metadata.create_all(bind=engine)
+    # Safe idempotent column additions for existing Postgres/SQLite volumes
+    with engine.begin() as conn:
+        for stmt in [
+            "ALTER TABLE assessments ADD COLUMN follow_up_window VARCHAR(64)",
+            "ALTER TABLE assessments ADD COLUMN care_plan_json TEXT",
+        ]:
+            try:
+                conn.execute(text(stmt))
+            except Exception:
+                pass
     ml_engine.load_artifacts()
     db = SessionLocal()
     try:
