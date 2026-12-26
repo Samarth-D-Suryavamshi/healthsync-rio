@@ -3,7 +3,8 @@ FROM python:3.11-slim
 WORKDIR /app
 
 COPY backend/requirements.txt /app/backend/requirements.txt
-RUN pip install --no-cache-dir -r /app/backend/requirements.txt
+RUN pip install --no-cache-dir --default-timeout=1000 --retries=10 -r /app/backend/requirements.txt
+
 
 COPY artifacts /app/artifacts
 COPY backend /app/backend
